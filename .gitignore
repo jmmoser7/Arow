@@ -1,0 +1,19 @@
+# Build outputs
+bin/
+obj/
+*.gha
+*.yak
+
+# Visual Studio / Rider
+.vs/
+.idea/
+*.user
+*.suo
+
+# Rhino / Grasshopper
+*.ghx.bak
+*.3dmbak
+
+# OS
+Thumbs.db
+.DS_Store
