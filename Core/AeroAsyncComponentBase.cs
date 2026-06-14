@@ -1,0 +1,184 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Grasshopper.Kernel;
+using Rhino;
+using AeroGH.Core.Model;
+
+namespace AeroGH.Core
+{
+    /// <summary>
+    /// A unit of background work for an async component. <see cref="GetData"/> and
+    /// <see cref="SetData"/> run on the Grasshopper UI thread; <see cref="DoWork"/> runs
+    /// on a background thread and must observe the cancellation token regularly.
+    /// </summary>
+    public abstract class AeroWorker
+    {
+        public Exception Error { get; set; }
+        public bool Cancelled { get; set; }
+
+        public readonly List<(GH_RuntimeMessageLevel Level, string Text)> Messages
+            = new List<(GH_RuntimeMessageLevel, string)>();
+
+        protected void AddMessage(GH_RuntimeMessageLevel level, string text)
+            => Messages.Add((level, text));
+
+        /// <summary>Collect inputs from the canvas (UI thread).</summary>
+        public abstract void GetData(IGH_DataAccess da, AeroComponentBase parent);
+
+        /// <summary>Heavy work (background thread). Call <paramref name="report"/> for progress.</summary>
+        public abstract void DoWork(Action<double, string> report, CancellationToken token);
+
+        /// <summary>Publish outputs to the canvas (UI thread).</summary>
+        public abstract void SetData(IGH_DataAccess da);
+    }
+
+    /// <summary>
+    /// Convenience <see cref="ISolveMonitor"/> that bridges an engine Solve loop to a
+    /// worker's progress callback and collects the latest residual snapshot.
+    /// </summary>
+    public sealed class WorkerSolveMonitor : ISolveMonitor
+    {
+        private readonly Action<double, string> _report;
+
+        public WorkerSolveMonitor(Action<double, string> report, CancellationToken token)
+        {
+            _report = report;
+            Cancellation = token;
+        }
+
+        public CancellationToken Cancellation { get; }
+        public Residuals Latest { get; private set; }
+
+        public void Report(double fraction, string status) => _report?.Invoke(fraction, status);
+        public void Log(string line) { }
+        public void ReportResiduals(Residuals snapshot) => Latest = snapshot;
+    }
+
+    /// <summary>
+    /// Base for components that run long engine operations off the UI thread while
+    /// streaming progress. Subclasses implement <see cref="CreateWorker"/>; the
+    /// collapsible-input system is inherited from <see cref="AeroComponentBase"/>.
+    /// </summary>
+    public abstract class AeroAsyncComponentBase : AeroComponentBase
+    {
+        private AeroWorker _worker;
+        private CancellationTokenSource _cts;
+        private Task _task;
+        private bool _hasResult;
+
+        protected AeroAsyncComponentBase(string name, string nickname, string description, string subCategory)
+            : base(name, nickname, description, subCategory)
+        {
+        }
+
+        /// <summary>Create a fresh worker for one run.</summary>
+        protected abstract AeroWorker CreateWorker();
+
+        protected sealed override void AeroSolveInstance(IGH_DataAccess da)
+        {
+            // Second pass: the background task finished and re-expired us; deliver results.
+            if (_hasResult)
+            {
+                var worker = _worker;
+                _hasResult = false;
+                _worker = null;
+
+                if (worker == null) return;
+
+                if (worker.Error != null)
+                {
+                    var err = AeroDiagnostics.Translate(worker.Error);
+                    AddRuntimeMessage(GH_RuntimeMessageLevel.Error, err.ToString());
+                    return;
+                }
+
+                foreach (var m in worker.Messages)
+                    AddRuntimeMessage(m.Level, m.Text);
+
+                if (!worker.Cancelled)
+                    worker.SetData(da);
+                return;
+            }
+
+            // First pass: gather inputs on the UI thread, then start background work.
+            CancelRunningTask();
+
+            var w = CreateWorker();
+            w.GetData(da, this);
+            _worker = w;
+            _cts = new CancellationTokenSource();
+            var token = _cts.Token;
+
+            Message = "Running...";
+
+            _task = Task.Run(() =>
+            {
+                try
+                {
+                    w.DoWork(ReportProgress, token);
+                }
+                catch (OperationCanceledException)
+                {
+                    w.Cancelled = true;
+                }
+                catch (Exception ex)
+                {
+                    w.Error = ex;
+                }
+                finally
+                {
+                    if (!token.IsCancellationRequested)
+                        ScheduleDelivery(w);
+                }
+            }, token);
+        }
+
+        private void ScheduleDelivery(AeroWorker worker)
+        {
+            RhinoApp.InvokeOnUiThread((Action)(() =>
+            {
+                if (!ReferenceEquals(worker, _worker)) return; // superseded by a newer run
+                _hasResult = true;
+                Message = worker.Cancelled ? "Cancelled" : (worker.Error != null ? "Error" : "Done");
+                ExpireSolution(true);
+            }));
+        }
+
+        private void ReportProgress(double fraction, string status)
+        {
+            RhinoApp.InvokeOnUiThread((Action)(() =>
+            {
+                Message = string.IsNullOrEmpty(status) ? $"{fraction:P0}" : $"{status} {fraction:P0}";
+                Grasshopper.Instances.RedrawCanvas();
+            }));
+        }
+
+        private void CancelRunningTask()
+        {
+            if (_cts != null)
+            {
+                try { _cts.Cancel(); } catch { /* ignore */ }
+                _cts.Dispose();
+                _cts = null;
+            }
+            _worker = null;
+            _hasResult = false;
+        }
+
+        public override void AppendAdditionalMenuItems(ToolStripDropDown menu)
+        {
+            Menu_AppendItem(menu, "Cancel run", (s, e) => CancelRunningTask(), _cts != null);
+            Menu_AppendSeparator(menu);
+            base.AppendAdditionalMenuItems(menu);
+        }
+
+        public override void RemovedFromDocument(GH_Document document)
+        {
+            CancelRunningTask();
+            base.RemovedFromDocument(document);
+        }
+    }
+}

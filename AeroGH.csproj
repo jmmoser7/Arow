@@ -12,6 +12,8 @@
     <TargetExt>.gha</TargetExt>
     <NoWarn>NU1701;NETSDK1086</NoWarn>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>AeroGH</RootNamespace>
   </PropertyGroup>
   
   <PropertyGroup>

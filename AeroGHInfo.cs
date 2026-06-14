@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Drawing;
-using Grasshopper;
 using Grasshopper.Kernel;
 
 namespace AeroGH
@@ -9,21 +8,19 @@ namespace AeroGH
     {
         public override string Name => "AeroGH";
 
-        //Return a 24x24 pixel bitmap to represent this GHA library.
         public override Bitmap Icon => null;
 
-        //Return a short string describing the purpose of this GHA library.
-        public override string Description => "";
+        public override string Description =>
+            "Elegant early-stage CFD for Grasshopper: pedestrian/urban wind, terrain, " +
+            "buoyancy-driven natural ventilation, and particle-streamer visualization, " +
+            "wrapping an engine-agnostic solver abstraction (OpenFOAM validated track).";
 
         public override Guid Id => new Guid("8427ea6f-ef69-4846-9508-61c027ffd0db");
 
-        //Return a string identifying you or your company.
-        public override string AuthorName => "";
+        public override string AuthorName => "AeroGH Authors";
 
-        //Return a string representing your preferred contact details.
         public override string AuthorContact => "";
 
-        //Return a string representing the version.  This returns the same version as the assembly.
         public override string AssemblyVersion => GetType().Assembly.GetName().Version.ToString();
     }
 }
