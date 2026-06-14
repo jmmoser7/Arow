@@ -1,0 +1,163 @@
+using System;
+using System.Collections.Generic;
+using Grasshopper.Kernel;
+using Rhino.Geometry;
+using AeroGH.Core;
+using AeroGH.Core.Model;
+using AeroGH.Goo;
+
+namespace AeroGH.Components.Geometry
+{
+    public class DomainInspectorComponent : AeroComponentBase
+    {
+        public DomainInspectorComponent()
+            : base("Domain Inspector", "DomInspect",
+                   "Validate domain sizing, clearances, and blockage before meshing.",
+                   AeroCategories.Geometry) { }
+
+        protected override void RegisterAeroInputs(AeroInputs inputs)
+        {
+            inputs.AddParam("Domain", "D", "CFD domain to inspect.",
+                            () => new Param_AeroDomain(), InputTier.Primary);
+            inputs.AddGeometry("Geometry", "G", "Optional geometry to re-check blockage.",
+                               InputTier.Optional, GH_ParamAccess.list);
+        }
+
+        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        {
+            pManager.AddNumberParameter("Blockage Ratio", "Bkg", "Frontal blockage ratio.", GH_ParamAccess.item);
+            pManager.AddNumberParameter("Clearances", "Clr", "Upstream, downstream, lateral, and top clearances (model units).",
+                                        GH_ParamAccess.list);
+            pManager.AddTextParameter("Warnings", "W", "Advisories.", GH_ParamAccess.list);
+        }
+
+        protected override void AeroSolveInstance(IGH_DataAccess da)
+        {
+            GH_AeroDomain domGoo = null;
+            if (!GetData(da, "Domain", ref domGoo) || domGoo?.Value == null)
+            {
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Domain input is required.");
+                return;
+            }
+
+            var domain = domGoo.Value;
+            var warnings = new List<string>(domain.Warnings);
+            var geomBounds = domain.GeometryBounds;
+
+            var geometry = new List<GeometryBase>();
+            if (GeometryHelpers.TryCollectGeometry(da, this, "Geometry", geometry))
+                geomBounds = GeometryHelpers.CombinedBounds(geometry);
+
+            var buildingHeight = geomBounds.IsValid
+                ? Math.Max(geomBounds.Max.Z - domain.GroundPlane.Origin.Z, Rhino.RhinoMath.SqrtEpsilon)
+                : Math.Max(domain.Bounds.Max.Z - domain.Bounds.Min.Z, Rhino.RhinoMath.SqrtEpsilon);
+
+            var clearances = ComputeClearances(domain, geomBounds, buildingHeight);
+
+            var blockage = domain.BlockageRatio;
+            if (geomBounds.IsValid && domain.Boundary != null)
+            {
+                var flow = InferFlowDirection(domain);
+                var lateral = Vector3d.CrossProduct(Vector3d.ZAxis, flow);
+                if (!lateral.Unitize()) lateral = Vector3d.XAxis;
+
+                GeometryHelpers.ProjectExtents(domain.Bounds, flow, lateral, domain.GroundPlane.Origin.Z,
+                    out var dMinFlow, out var dMaxFlow, out var dMinLat, out var dMaxLat,
+                    out var dMinZ, out var dMaxZ);
+
+                var inletArea = (dMaxLat - dMinLat) * (dMaxZ - dMinZ);
+                blockage = GeometryHelpers.ComputeBlockageRatio(geomBounds, domain.GroundPlane.Origin.Z, flow, inletArea);
+            }
+
+            GeometryHelpers.AppendBlockageWarning(blockage, warnings);
+            if (geomBounds.IsValid)
+                GeometryHelpers.AppendOriginWarning(geomBounds, warnings);
+
+            ValidateClearances(clearances, buildingHeight, domain.PaddingFactors, warnings);
+
+            da.SetData(0, blockage);
+            da.SetDataList(1, clearances);
+            da.SetDataList(2, warnings);
+        }
+
+        private static List<double> ComputeClearances(AeroDomain domain, BoundingBox geomBounds, double buildingHeight)
+        {
+            if (domain.PaddingFactors != null && domain.PaddingFactors.Length >= 4 && buildingHeight > 0)
+            {
+                return new List<double>
+                {
+                    domain.PaddingFactors[0] * buildingHeight,
+                    domain.PaddingFactors[1] * buildingHeight,
+                    domain.PaddingFactors[2] * buildingHeight,
+                    domain.PaddingFactors[3] * buildingHeight,
+                };
+            }
+
+            if (!geomBounds.IsValid || !domain.Bounds.IsValid)
+                return new List<double> { 0, 0, 0, 0 };
+
+            var groundZ = domain.GroundPlane.Origin.Z;
+            return new List<double>
+            {
+                Math.Max(0, geomBounds.Min.X - domain.Bounds.Min.X),
+                Math.Max(0, domain.Bounds.Max.X - geomBounds.Max.X),
+                Math.Max(0, Math.Min(geomBounds.Min.Y - domain.Bounds.Min.Y, geomBounds.Min.X - domain.Bounds.Min.X)),
+                Math.Max(0, domain.Bounds.Max.Z - geomBounds.Max.Z),
+            };
+        }
+
+        private static Vector3d InferFlowDirection(AeroDomain domain)
+        {
+            if (domain.Boundary != null)
+            {
+                var edges = domain.Boundary.Edges;
+                var maxLen = 0.0;
+                var dir = Vector3d.YAxis;
+                foreach (var edge in edges)
+                {
+                    if (edge == null) continue;
+                    var crv = edge.EdgeCurve;
+                    if (crv == null) continue;
+                    var len = crv.GetLength();
+                    if (len > maxLen)
+                    {
+                        var p0 = crv.PointAtStart;
+                        var p1 = crv.PointAtEnd;
+                        var v = p1 - p0;
+                        v.Z = 0;
+                        if (v.Unitize())
+                        {
+                            maxLen = len;
+                            dir = v;
+                        }
+                    }
+                }
+                return dir;
+            }
+
+            return Vector3d.YAxis;
+        }
+
+        private static void ValidateClearances(IReadOnlyList<double> clearances, double buildingHeight,
+            double[] paddingFactors, ICollection<string> warnings)
+        {
+            if (clearances == null || clearances.Count < 4 || buildingHeight <= 0) return;
+
+            var names = new[] { "upstream", "downstream", "lateral", "top" };
+            var recommended = paddingFactors != null && paddingFactors.Length >= 4
+                ? paddingFactors
+                : new[] { 3.0, 15.0, 5.0, 5.0 };
+
+            for (var i = 0; i < 4; i++)
+            {
+                var minRecommended = recommended[i] * buildingHeight * 0.9;
+                if (clearances[i] < minRecommended)
+                    warnings.Add($"Clearance {names[i]} ({clearances[i]:F1}) is below recommended (~{recommended[i]:F0}× building height).");
+            }
+        }
+
+        protected override System.Drawing.Bitmap Icon => null;
+        public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.DomainInspector);
+        public override GH_Exposure Exposure => GH_Exposure.primary;
+    }
+}
