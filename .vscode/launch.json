@@ -2,6 +2,15 @@
   "version": "0.2.0",
   "configurations": [
     {
+      // Attach to an already-running Rhino. Requires the open-source C# extension
+      // (muhammad-sammy.csharp, which bundles netcoredbg) and Rhino started in
+      // .NET Core mode. Breakpoints need COFF byte-array loading turned OFF.
+      "name": "Attach to Rhino 8",
+      "type": "coreclr",
+      "request": "attach",
+      "processName": "Rhino.exe"
+    },
+    {
       "name": "Rhino 8 - netcore",
       "type": "coreclr",
       "request": "launch",

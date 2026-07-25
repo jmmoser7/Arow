@@ -123,3 +123,21 @@ For not-yet-implemented components, register correct inputs/outputs and:
 protected override void AeroSolveInstance(IGH_DataAccess da) => ReportStub();
 ```
 Set `Exposure => GH_Exposure.primary | GH_Exposure.obscure;` is NOT required; just use `primary`.
+
+## Iterating without restarting Rhino
+AeroGH builds to a single self-contained `AeroGH.gha` with no runtime dependency DLLs, which
+means Grasshopper's COFF byte-array reload works on it. Use the `GhHotReload` tool (sibling
+repo) to get an edit → build → reload loop:
+
+1. Run `GrasshopperDeveloperSettings` in Rhino, tick *"Memory load \*.GHA assemblies using COFF
+   byte arrays"*, restart Rhino.
+2. Install `GhHotReload.rhp`, then `GhHotReloadConfig` → `AddSource` →
+   `bin\Debug\net7.0-windows\AeroGH.gha`.
+3. `GhHotReloadStart`, then build with the **"build (hot reload)"** task (`Ctrl+Shift+B`).
+
+**Keep it a single assembly.** Adding a runtime NuGet dependency (one without
+`ExcludeAssets="runtime"`) breaks this, because `ReloadMemoryAssemblies()` only reloads the
+`.gha` itself.
+
+Breakpoints and COFF reload are mutually exclusive: turn COFF off and use the
+*"Attach to Rhino 8"* launch config when you need to debug.

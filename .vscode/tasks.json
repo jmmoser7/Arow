@@ -16,6 +16,30 @@
         "clear": true
       },
       "group": "build"
+    },
+    {
+      // Fast inner loop: build only the Rhino 8 target, then let GhHotReload's
+      // FileSystemWatcher pick up the new .gha and reload it inside a running Rhino.
+      // Requires GhHotReloadStart to be active and COFF byte-array loading enabled.
+      "label": "build (hot reload)",
+      "command": "dotnet",
+      "type": "shell",
+      "args": [
+        "build",
+        "-clp:NoSummary",
+        "-f",
+        "net7.0-windows",
+        "${workspaceFolder}/AeroGH.csproj"
+      ],
+      "problemMatcher": "$msCompile",
+      "presentation": {
+        "reveal": "silent",
+        "clear": true
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
     }
   ]
 }
