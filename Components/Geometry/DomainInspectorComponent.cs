@@ -75,6 +75,9 @@ namespace AeroGH.Components.Geometry
 
             ValidateClearances(clearances, buildingHeight, domain.PaddingFactors, warnings);
 
+            AddRuntimeMessage(GH_RuntimeMessageLevel.Remark,
+                "Domain Inspector: check clearances and blockage before meshing.");
+
             da.SetData(0, blockage);
             da.SetDataList(1, clearances);
             da.SetDataList(2, warnings);
