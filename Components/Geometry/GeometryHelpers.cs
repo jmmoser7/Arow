@@ -8,12 +8,15 @@ namespace AeroGH.Components.Geometry
 {
     internal static class GeometryHelpers
     {
-        /// <summary>Meteorological wind FROM direction (0 = +Y). Returns unit flow vector (where wind goes).</summary>
+        /// <summary>
+        /// Meteorological wind FROM direction in degrees (0 = from +Y / North, 90 = from +X / East).
+        /// Returns the unit flow vector (where the wind goes): 0 → −Y, 90 → −X.
+        /// </summary>
         public static Vector3d FlowDirection(double directionDegrees)
         {
             var rad = directionDegrees * Math.PI / 180.0;
             var v = new Vector3d(-Math.Sin(rad), -Math.Cos(rad), 0.0);
-            if (!v.Unitize()) v = Vector3d.YAxis;
+            if (!v.Unitize()) v = -Vector3d.YAxis;
             return v;
         }
 
