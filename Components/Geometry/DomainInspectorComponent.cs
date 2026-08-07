@@ -85,27 +85,43 @@ namespace AeroGH.Components.Geometry
 
         private static List<double> ComputeClearances(AeroDomain domain, BoundingBox geomBounds, double buildingHeight)
         {
-            if (domain.PaddingFactors != null && domain.PaddingFactors.Length >= 4 && buildingHeight > 0)
+            // Always measure clearances from geometry vs domain bounds when possible.
+            // PaddingFactors are recommendations for ValidateClearances — returning them
+            // here made the validation tautological (applied == recommended) and ignored
+            // wind-aligned extents.
+            if (!geomBounds.IsValid || !domain.Bounds.IsValid)
             {
-                return new List<double>
+                if (domain.PaddingFactors != null && domain.PaddingFactors.Length >= 4 && buildingHeight > 0)
                 {
-                    domain.PaddingFactors[0] * buildingHeight,
-                    domain.PaddingFactors[1] * buildingHeight,
-                    domain.PaddingFactors[2] * buildingHeight,
-                    domain.PaddingFactors[3] * buildingHeight,
-                };
+                    return new List<double>
+                    {
+                        domain.PaddingFactors[0] * buildingHeight,
+                        domain.PaddingFactors[1] * buildingHeight,
+                        domain.PaddingFactors[2] * buildingHeight,
+                        domain.PaddingFactors[3] * buildingHeight,
+                    };
+                }
+                return new List<double> { 0, 0, 0, 0 };
             }
 
-            if (!geomBounds.IsValid || !domain.Bounds.IsValid)
-                return new List<double> { 0, 0, 0, 0 };
-
             var groundZ = domain.GroundPlane.Origin.Z;
+            var flow = InferFlowDirection(domain);
+            var lateral = Vector3d.CrossProduct(Vector3d.ZAxis, flow);
+            if (!lateral.Unitize()) lateral = Vector3d.XAxis;
+
+            GeometryHelpers.ProjectExtents(domain.Bounds, flow, lateral, groundZ,
+                out var dMinFlow, out var dMaxFlow, out var dMinLat, out var dMaxLat,
+                out var dMinZ, out var dMaxZ);
+            GeometryHelpers.ProjectExtents(geomBounds, flow, lateral, groundZ,
+                out var gMinFlow, out var gMaxFlow, out var gMinLat, out var gMaxLat,
+                out var gMinZ, out var gMaxZ);
+
             return new List<double>
             {
-                Math.Max(0, geomBounds.Min.X - domain.Bounds.Min.X),
-                Math.Max(0, domain.Bounds.Max.X - geomBounds.Max.X),
-                Math.Max(0, Math.Min(geomBounds.Min.Y - domain.Bounds.Min.Y, geomBounds.Min.X - domain.Bounds.Min.X)),
-                Math.Max(0, domain.Bounds.Max.Z - geomBounds.Max.Z),
+                Math.Max(0, gMinFlow - dMinFlow), // upstream (against flow)
+                Math.Max(0, dMaxFlow - gMaxFlow), // downstream
+                Math.Max(0, Math.Min(gMinLat - dMinLat, dMaxLat - gMaxLat)), // lateral (tightest side)
+                Math.Max(0, dMaxZ - gMaxZ), // top
             };
         }
 
