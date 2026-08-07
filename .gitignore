@@ -13,6 +13,7 @@ obj/
 # Rhino / Grasshopper
 *.ghx.bak
 *.3dmbak
+*.rhl
 
 # OS
 Thumbs.db

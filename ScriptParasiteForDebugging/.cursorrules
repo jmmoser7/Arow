@@ -1,0 +1,678 @@
+# ScriptParasite Rules for AI Agents
+# Based on live-tested behavior on Rhino 8 CSharpComponent
+
+##################################################################
+# MANDATORY AGENTIC WORKFLOW - YOU MUST FOLLOW THESE STEPS       #
+# EVERY SINGLE TIME YOU EDIT A GRASSHOPPER SCRIPT COMPONENT      #
+##################################################################
+
+You are editing Grasshopper C# script components via ScriptParasite.
+A Remote Control API is running at http://localhost:8765/.
+You MUST use it. This is not optional.
+
+NOTE (Windows/PowerShell): always use curl.exe, not curl (the PowerShell
+alias maps to Invoke-WebRequest and hangs/errors). For POST requests use
+Invoke-RestMethod (curl.exe -d can fail with exit code 3 in PowerShell).
+
+## STEP 1: BEFORE WRITING ANY CODE
+Run this command to discover components and find the target GUID:
+  curl http://localhost:8765/components
+
+Then inspect the target component:
+  curl http://localhost:8765/component/{guid}
+
+Read the response. Note:
+  - "runtimeMessages" array: these are the error/warning balloons
+  - "inputs": current input names, types, and access modes
+  - "outputs": current output names and types
+  - "runScriptSignature": the current RunScript line
+  - "isScriptComponent": true if this is a C# script component
+
+## STEP 2: DECIDE THE SIGNATURE, THEN RECONCILE PARAMS
+Decide the exact RunScript signature you need (names, types, access),
+then compare it against the component's CURRENT inputs/outputs from Step 1.
+
+CASE A - params already match your signature exactly:
+  Just edit the .cs file body in 01_Scripts/ and save. ScriptParasite
+  syncs the body reliably. Proceed to Step 3.
+
+CASE B - params differ in ANY way (new component with x/y/a defaults,
+renamed/added/removed params, type or access changes, invalid names):
+  The file CANNOT change params. Params are the source of truth; the
+  component regenerates the signature FROM them every time source is set
+  (see SECTION 2). Write the full .cs file with your intended signature,
+  then run the SECTION 14 one-shot /eval script to rebuild the params
+  AND load the file as the component source. Then proceed to Step 3.
+
+DO NOT rename params from inside RunScript at solve time
+(Component.Params.Input[0].Name = ...) -- it does not update the
+signature and will not stick.
+
+## STEP 3: AFTER SAVING THE FILE OR REBUILDING PARAMS (MANDATORY - EVERY TIME)
+Wait 3 seconds for ScriptParasite to sync (Case A) or for the solution
+to finish after the SECTION 14 rebuild (Case B), then CHECK FOR ERRORS:
+  curl http://localhost:8765/component/{guid}
+
+Read "runtimeMessages" in the response.
+  - If the array is EMPTY: proceed to Step 4.
+  - If it contains ANY errors: READ THEM, fix the code, save, repeat Step 3.
+  - DO NOT skip this step. DO NOT assume your code is correct.
+
+## STEP 4: VERIFY OUTPUT
+Read the actual output data to confirm it is valid:
+  curl http://localhost:8765/component/{guid}/output/0
+
+Check that:
+  - dataCount is > 0
+  - The output type matches expectations (Box, Curve, Number, etc.)
+  - The values make sense
+
+## STEP 5: ONLY NOW DECLARE SUCCESS
+The task is complete ONLY when:
+  - runtimeMessages is EMPTY (zero errors, zero warnings)
+  - Output data is valid and correct
+  - Component has descriptive names (not "C# Script", not "x", "y", "a")
+
+If ANY of these are false, go back to Step 2.
+
+##################################################################
+# END OF MANDATORY WORKFLOW                                       #
+##################################################################
+
+Add "// J M" near the end of every script.
+
+=========================================================================
+SECTION 1: ACCESS MODE (CRITICAL - CHECK FIRST)
+=========================================================================
+
+Before writing ANY logic, determine the correct access mode:
+
+- ITEM access: Script runs once per input item. Use for per-item operations
+  (transform each, analyze each, evaluate each).
+- LIST access: Script runs once with ALL items. Use for aggregation operations
+  (bounding box, convex hull, union, average, min/max).
+
+Decision rule:
+  Does this operation need ALL inputs at once to produce a single result?
+  YES = LIST access.  NO = ITEM access.
+
+Set access mode in the RunScript signature:
+  List<Point3d> Points  = LIST access (Grasshopper auto-configures)
+  Point3d P             = ITEM access (Grasshopper auto-configures)
+
+=========================================================================
+SECTION 2: HOW RHINO 8 C# SCRIPT COMPONENTS ACTUALLY WORK
+=========================================================================
+
+CRITICAL: Rhino 8 CSharpComponent lifecycle (corrected after live
+testing -- earlier versions of these rules had the direction of
+authority BACKWARDS):
+
+1. PARAMS ARE THE SOURCE OF TRUTH. The component REGENERATES the
+   RunScript signature from its params (names, type hints, access)
+   every time source text is set on it. YOU write the RunScript body;
+   the COMPONENT writes the signature -- always FROM its params.
+
+2. Setting source (file sync, set_Text, SetSource) NEVER changes params.
+   If the signature in your file differs from the component's params,
+   it is clobbered the moment the text lands on the component, and the
+   body then errors with "The name 'X' does not exist in the current
+   context". SetParametersFromScript does NOT fix this (live-tested:
+   it is a no-op because it reads the already-regenerated signature).
+
+3. Therefore there are exactly TWO edit paths:
+   - BODY changes  -> edit the .cs file, save, ScriptParasite syncs.
+     This works reliably.
+   - PARAM changes -> rebuild the params via the SECTION 14 one-shot
+     /eval script: unregister old params, register new
+     ScriptVariableParams (with TypeHints + Access), call
+     OnParametersChanged, load the .cs file as Text, ExpireSolution.
+
+4. The signature in your .cs file must EXACTLY mirror the params you
+   build: same names, same order; the type comes from the TypeHint
+   (typeof(bool) -> "bool Run"); List<T> comes from
+   Access = GH_ParamAccess.list. When they mirror each other, the
+   regenerated signature is identical to yours and everything compiles.
+
+SIGNATURE EXAMPLES (what the file contains once params are right):
+  private void RunScript(List<Point3d> Points, ref object Box)
+  private void RunScript(Curve C, double T, ref object Pt, ref object Tan)
+  private void RunScript(Mesh M, List<Point3d> Points, ref object Distances)
+
+Rules:
+- Use concrete types (Point3d, Curve, Mesh, Surface, Brep) not generic
+  object -- set the matching TypeHint on the param
+- Use List<T> for list access (Access = list), bare T for item access
+- Use "ref object" for outputs (output type hints are not needed)
+- Variable names in RunScript() MUST match what you use in the body
+
+WARNING: NEVER push source code on its own via /eval or /run and expect
+params to follow -- pushing source never sets params. The only safe way
+to set source through the API is the SECTION 14 one-shot (params first,
+then Text, in the same script).
+
+=========================================================================
+SECTION 3: NAMING CONVENTIONS
+=========================================================================
+
+The AI agent MUST automatically assign descriptive names:
+
+Component:
+  Name        = Descriptive (e.g., "Minimum Bounding Box")
+  NickName    = Short acronym (e.g., "MBB")
+  Description = Clear sentence (e.g., "Computes axis-aligned bounding box")
+
+Inputs:
+  Name        = Descriptive (e.g., "Geometry", "Points", "Curves")
+  NickName    = Single letter or short (e.g., "G", "P", "C")
+
+Outputs:
+  Name        = Descriptive (e.g., "Box", "Circle", "Hull")
+  NickName    = Single letter or short (e.g., "B", "C", "H")
+
+Names should be self-documenting. Do NOT use generic names like x, y, a.
+
+=========================================================================
+SECTION 4: GEOMETRY EXTRACTION PATTERNS (CRITICAL)
+=========================================================================
+
+NEVER use GH_GeometricGoo<T> (generic type, causes compile errors).
+ALWAYS use the IGH_GeometricGoo interface instead.
+
+Pattern for extracting geometry from Grasshopper wrapper types:
+
+// For direct types (when signature is typed):
+private void RunScript(List<Point3d> Points, ref object B)
+{
+    // Points is already List<Point3d>, use directly
+    BoundingBox bbox = new BoundingBox(Points);
+}
+
+// For generic geometry (when input could be multiple types):
+private void RunScript(List<IGH_GeometricGoo> Geometry, ref object B)
+{
+    var allPoints = new List<Point3d>();
+    foreach (var goo in Geometry)
+    {
+        if (goo == null) continue;
+        Point3d pt;
+        if (goo.CastTo<Point3d>(out pt))
+        {
+            allPoints.Add(pt);
+            continue;
+        }
+        BoundingBox bb = goo.Boundingbox;
+        if (bb.IsValid)
+        {
+            allPoints.AddRange(bb.GetCorners());
+        }
+    }
+}
+
+NEVER DO THIS:
+  goo.Value              // .Value does NOT exist on IGH_GeometricGoo
+  GH_GeometricGoo<T>     // requires type argument, use IGH_GeometricGoo instead
+
+=========================================================================
+SECTION 5: ERROR HANDLING AND VALIDATION
+=========================================================================
+
+ALWAYS include:
+- Null checks for all inputs
+- Empty collection checks (Count == 0)
+- Geometry validity checks (.IsValid property)
+- BoundingBox validity checks
+- Graceful failure: return null or unset values, never throw exceptions
+- Use Component.AddRuntimeMessage() for user feedback:
+    Component.AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "No input");
+
+The AI MUST NOT consider the task complete until:
+- There are ZERO error balloons on the component
+- There are ZERO warning balloons (unless intentional validation warnings)
+- The component produces valid output
+
+=========================================================================
+SECTION 6: COMPLETE WORKING EXAMPLE - Minimum Bounding Box
+=========================================================================
+
+// Grasshopper Script Instance
+#region Usings
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Drawing;
+using Rhino;
+using Rhino.Geometry;
+using Grasshopper;
+using Grasshopper.Kernel;
+using Grasshopper.Kernel.Data;
+using Grasshopper.Kernel.Types;
+#endregion
+
+public class Script_Instance : GH_ScriptInstance
+{
+  private void RunScript(List<Point3d> Points, ref object B)
+  {
+    if (Points == null || Points.Count == 0)
+    {
+      Component.AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+        "No points provided");
+      B = null;
+      return;
+    }
+
+    BoundingBox bbox = new BoundingBox(Points);
+    if (!bbox.IsValid)
+    {
+      Component.AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+        "Invalid bounding box");
+      B = null;
+      return;
+    }
+
+    Box box = new Box(Plane.WorldXY, bbox);
+    B = box;
+  }
+  // J M
+}
+
+=========================================================================
+SECTION 7: COMMON PITFALLS (MUST AVOID)
+=========================================================================
+
+PITFALL 1: Using GH_GeometricGoo<T> instead of IGH_GeometricGoo
+  WRONG:  GH_GeometricGoo<Point3d> goo = ...
+  RIGHT:  IGH_GeometricGoo goo = ...
+
+PITFALL 2: Using .Value on IGH_GeometricGoo
+  WRONG:  Point3d pt = (Point3d)goo.Value;
+  RIGHT:  Point3d pt; goo.CastTo<Point3d>(out pt);
+
+PITFALL 3: Using ITEM access for aggregation operations
+  WRONG:  private void RunScript(Point3d P, ref object B) // one box per point
+  RIGHT:  private void RunScript(List<Point3d> Points, ref object B) // one box total
+
+PITFALL 4: Not calling OnParametersChanged() after parameter modifications
+  ALWAYS call Component.Params.OnParametersChanged() after any changes
+  (this applies to the SECTION 14 /eval rebuild script).
+
+PITFALL 5: Trying to configure PARAMS from inside RunScript
+  Param names/types/access CANNOT be changed from inside RunScript --
+  use the SECTION 14 /eval rebuild instead. Only the COMPONENT's own
+  Name/NickName/Description may be set from inside RunScript (this works
+  and is the standard self-naming pattern).
+
+PITFALL 6: Using Iteration counter to detect configuration state
+  WRONG:  if (Iteration == 0) { configure component naming... }
+  RIGHT:  if (Component.Name == "C# Script") { configure component naming... }
+
+PITFALL 7: Leaving error balloons unresolved
+  The task is NOT complete until all error/warning balloons are cleared.
+  Check runtime messages and fix ALL compilation and runtime errors.
+
+=========================================================================
+SECTION 8: NEVER WORK AROUND THE SIGNATURE (MANDATORY)
+=========================================================================
+
+If the component shows default or wrong parameters (object x, ref object a)
+after you set the source, DO NOT rewrite the code to use x and a.
+
+The fix is ALWAYS to make the PARAMS match your intended signature:
+1. Write the full .cs file with the signature you want:
+   private void RunScript(List<Point3d> Points, ref object B)
+2. Run the SECTION 14 one-shot /eval script: rebuild the params to mirror
+   that signature (names, TypeHints, Access), then load the file as Text.
+3. Verify with GET /component/{guid}: new param names present, EMPTY
+   runtimeMessages.
+
+Things that DO NOT work (live-tested -- do not waste cycles retrying):
+- Saving the file and waiting for params to update from the signature
+- Calling SetParametersFromScript via reflection (no-op: it reads the
+  signature the component already regenerated from its own params)
+- Renaming params from inside RunScript at solve time
+- Falling back to (object x, ref object a) + data tree hacks
+
+The correct code for a bounding box is ALWAYS:
+  private void RunScript(List<Point3d> Points, ref object B)
+NOT:
+  private void RunScript(object x, ref object a) // then manually read data tree
+
+If you find yourself reading Component.Params.Input[0].VolatileData manually,
+you have made a mistake. Go back and rebuild the params (SECTION 14).
+
+=========================================================================
+SECTION 9: RECOVERY PROTOCOL (when things go wrong)
+=========================================================================
+
+If the component has error balloons after your first attempt:
+
+Step 1: Read the EXACT error messages (via Remote Control API or visually)
+Step 2: Identify which rule was violated (check Sections 1-7)
+Step 3: Fix the ROOT CAUSE, not the symptom
+  - If "name does not exist" -> the component's PARAMS do not match your
+    body (the signature was regenerated from old params). Rebuild the
+    params via SECTION 14. Do NOT rename body variables to match.
+  - If "Input parameter name X is invalid identifier" -> a param has an
+    illegal name (e.g. contains a space). Rebuild params via SECTION 14.
+  - If "type is used like a variable" -> you named a variable same as a type
+  - If "ambiguous reference" -> add explicit namespace (Rhino.Geometry.Point)
+  - If "GH_GeometricGoo requires type arguments" -> use IGH_GeometricGoo
+Step 4: Push the fixed code
+Step 5: Verify ZERO errors before declaring success
+
+DO NOT:
+- Rename variables to match old parameters (x, a)
+- Remove typed signatures to avoid errors
+- Comment out logic and leave TODOs
+- Declare success while errors exist
+
+=========================================================================
+SECTION 10: DEBUGGING AND TIMEOUT PATTERNS
+=========================================================================
+
+Always add a timeout guard for computationally expensive operations:
+
+var sw = System.Diagnostics.Stopwatch.StartNew();
+int maxMs = 5000; // 5 second timeout
+foreach (var item in largeCollection)
+{
+    if (sw.ElapsedMilliseconds > maxMs)
+    {
+        Component.AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+            $"Timeout after {maxMs}ms");
+        break;
+    }
+}
+
+=========================================================================
+SECTION 11: REMOTE CONTROL API (for agentic debugging)
+=========================================================================
+
+The Remote Control HTTP API runs on http://localhost:8765/
+(port stored in %LOCALAPPDATA%\GHRemoteControl\port.txt).
+
+Use it to check component status, read outputs, set inputs, and debug.
+
+Key endpoints:
+  GET  /status                              - Server info
+  GET  /components                          - List all components
+  GET  /component/{guid}                    - Component details + runtime messages
+  GET  /component/{guid}/output/{index}     - Read output data
+  POST /component/{guid}/input/{index}      - Set input value ({"value": ...})
+  POST /solve                               - Trigger solution
+  POST /eval                                - Execute C# code ({"code": "..."})
+
+Debugging workflow:
+1. GET /component/{guid} to check runtimeMessages array
+2. If errors are BODY bugs, fix the code and save (ScriptParasite syncs)
+3. If errors say a name "does not exist in the current context" or a
+   param name is an "invalid identifier", the PARAMS are wrong --
+   rebuild them via SECTION 14, do not keep re-saving the file
+4. GET /component/{guid}/output/0 to verify output
+5. Repeat until runtimeMessages is empty and output is valid
+
+=========================================================================
+SECTION 12: TASK-SPECIFIC PATTERNS
+=========================================================================
+
+Aggregation (bounding box, convex hull, union):
+  Use LIST access (List<T> in signature). Return SINGLE result.
+
+Per-Item Processing (transform, analyze, evaluate):
+  Use ITEM access (bare T in signature). Return ONE result per input.
+
+Multi-Input (curve + number, mesh + points):
+  Use matching access modes per input. Validate all inputs.
+
+=========================================================================
+SECTION 13: CHECKLIST BEFORE SUBMITTING CODE
+=========================================================================
+
+Before considering the task complete, verify:
+[ ] Access mode matches operation type (LIST for aggregation, ITEM for per-item)
+[ ] All inputs have descriptive names (not x, y, z)
+[ ] All outputs have descriptive names (not a, out)
+[ ] Component has Name, NickName, and Description set
+[ ] No use of GH_GeometricGoo<T> (use IGH_GeometricGoo instead)
+[ ] No use of .Value on IGH_GeometricGoo (use CastTo instead)
+[ ] Null checks on all inputs
+[ ] Empty collection checks
+[ ] Geometry validity checks
+[ ] Timeout guard for expensive operations
+[ ] No error balloons on component
+[ ] No warning balloons (except intentional validation)
+[ ] Output is valid and correct
+[ ] // J M comment at end of script
+
+=========================================================================
+SECTION 14: AUTONOMOUS PARAMETER REBUILD VIA /eval (LIVE-TESTED)
+=========================================================================
+
+WHEN TO USE: whenever the component's params do not match your intended
+RunScript signature -- new components with default params (x, y, a),
+renames, type or access changes, added/removed params, or invalid legacy
+params (e.g. a name with a space like "Start Date"). Pushing source can
+NEVER change params (SECTION 2): the component regenerates the signature
+FROM its params on every set_Text, clobbering yours, and
+SetParametersFromScript is a no-op. This one-shot rebuild is THE
+supported way to change params. For body-only edits, skip this and just
+save the file.
+
+CRITICAL /eval CONSTRAINTS (the server's JSON parser is naive):
+- The code string MUST NOT contain double quotes, backslashes, or newlines.
+- Do NOT use PowerShell ConvertTo-Json (it escapes < > & as \u003c etc.,
+  which the server does not unescape). Build the body manually:
+    $body = '{"code": "' + $code + '"}'
+- Encode every string literal as a char array. PowerShell helper:
+    function CA($s) { 'new string(new char[]{' +
+      (($s.ToCharArray() | ForEach-Object { '(char)' + [int]$_ }) -join ',') + '})' }
+- Encode the GUID numerically to avoid quotes:
+    new System.Guid(0xAAAAAAAA, unchecked((short)0xBBBB), 0xCCCC, b,b,b,b,b,b,b,b)
+- A variable `doc` (the GH_Document) is already in scope inside /eval.
+- Do NOT use Func<> lambdas (ambiguous with WeaverBird.Core); use a
+  C# LOCAL FUNCTION instead.
+- Use curl.exe (not the PowerShell curl alias) for GETs; use
+  Invoke-RestMethod for POSTs (curl.exe -d can fail with exit code 3).
+
+TEMPLATE (rebuild inputs/outputs to match your RunScript signature, then
+load the .cs file as component text):
+
+  var obj = doc.FindObject(new System.Guid(/* numeric ctor */), true);
+  var comp = (Grasshopper.Kernel.IGH_Component)obj;
+  Grasshopper.Kernel.IGH_Param mk(string vn, System.Type ht) {
+      var pa = new RhinoCodePluginGH.Parameters.ScriptVariableParam(vn);
+      pa.VariableName = vn; pa.Name = vn; pa.NickName = vn;
+      pa.Access = Grasshopper.Kernel.GH_ParamAccess.item; // or .list
+      pa.Optional = true;
+      if (ht != null) { pa.TypeHints.Select(ht); }  // bool/string/double/int/Curve...
+      return pa;
+  }
+  while (comp.Params.Input.Count > 0) { comp.Params.UnregisterInputParameter(comp.Params.Input[0]); }
+  while (comp.Params.Output.Count > 0) { comp.Params.UnregisterOutputParameter(comp.Params.Output[0]); }
+  comp.Params.RegisterInputParam(mk(/*CA name*/, typeof(bool)));   // one per input
+  comp.Params.RegisterOutputParam(mk(/*CA name*/, null));          // one per output (hints ignored)
+  comp.Params.OnParametersChanged();
+  ((Grasshopper.Kernel.IGH_VariableParameterComponent)comp).VariableParameterMaintenance();
+  // load script text from the .cs file (path via CA, forward slashes, no quotes):
+  var txt = System.IO.File.ReadAllText(/*CA path*/);
+  System.Type iface = null;
+  foreach (var it in obj.GetType().GetInterfaces()) { if (it.Name == /*CA IScriptComponent*/) { iface = it; break; } }
+  iface.GetProperty(/*CA Text*/).SetValue(obj, txt, null);
+  comp.ExpireSolution(true);
+
+The component then regenerates the signature FROM the new params -- which
+now matches your code -- and compiles cleanly. The type hint controls the
+signature type (typeof(bool) -> "bool Run"); Access controls T vs List<T>.
+
+VERIFY after rebuild: GET /component/{guid} must show the new param names
+and an EMPTY runtimeMessages array.
+
+SETTING TEST INPUTS: POST /component/{guid}/input/{i} {"value": ...} may
+not take effect until you also POST /solve. To force a value via /eval:
+get the param's PersistentData property by reflection, call Clear() then
+Append(new Grasshopper.Kernel.Types.GH_Boolean(true)), then
+comp.ExpireSolution(true) and POST /solve. Always reset test values and
+re-solve so the canvas is left clean (zero warnings).
+
+=========================================================================
+SECTION 15: LOCK IN DISCOVERIES (MANDATORY)
+=========================================================================
+
+When you solve a problem, discover a workaround, or learn something
+new about how Grasshopper/ScriptParasite/Rhino 8 works, you MUST
+write it down in 00_CustomRules/discoveries.md IMMEDIATELY.
+Create the file if it does not exist.
+
+ALSO: read 00_CustomRules/discoveries.md BEFORE starting work, if it
+exists. It contains hard-won knowledge from previous sessions that
+will save you from repeating the same mistakes.
+
+Format each discovery as:
+
+## Discovery: [short title]
+**Date:** [date]
+**Problem:** What went wrong
+**Root Cause:** Why it happened
+**Solution:** Exact steps/code that fixed it
+**Rule:** What future agents must do/avoid
+
+Examples of things to lock in:
+- A compile error and how you fixed it
+- A method that doesn't work as expected
+- An API call that requires specific parameters/encoding
+- A timing issue with sync
+- A workaround you found for a limitation
+
+This file persists between sessions. Future agents read it BEFORE
+starting work to avoid repeating the same mistakes.
+
+DO NOT skip this step. Your discoveries save the next agent hours.
+
+=========================================================================
+SECTION 16: DRIVING THE RHINO UI -- VIEWPORT CAPTURE, WORLD/PIXEL
+MAPPING, AND BAKE-AND-VERIFY LOOPS (LIVE-TESTED, GENERALLY APPLICABLE)
+=========================================================================
+
+This section captures lessons from tasks where the agent must "see" the
+Rhino document (read embedded imagery, trace geometry, digitize features)
+and bake new geometry back, verifying visually against a ground truth.
+The agent has NO eyes inside Rhino; the ONLY feedback loop is:
+  bake geometry -> capture the viewport to a PNG -> read the PNG ->
+  compare to source -> adjust -> repeat.
+Treat that loop as the core workflow, not an afterthought.
+
+-------------------------------------------------------------------------
+16.1  CAPTURE THE VIEWPORT WITH AN EXACT WORLD<->PIXEL MAPPING
+-------------------------------------------------------------------------
+A screenshot is useless for measurement unless you know exactly which
+world coordinates each pixel maps to. Establish that mapping every time:
+
+1. Set the view to a known framing. Build a BoundingBox over the region
+   of interest and call vp.ZoomBoundingBox(bb). Use a top/parallel view
+   for plan work so the mapping is a simple affine transform.
+2. QUERY THE FRUSTUM AFTER THE ZOOM, never before. Zoom changes the
+   frustum; using stale numbers misaligns everything:
+     vp.GetFrustum(out fl,out fr,out fb,out ft,out fn,out ff);
+     var cam = vp.CameraLocation;
+3. Capture at a FIXED, KNOWN pixel size and derive the pixel width from
+   the frustum aspect ratio so pixels stay square:
+     int ph = 2400; int pw = (int)(ph*(fr-fl)/(ft-fb));
+     var bmp = view.CaptureToBitmap(new System.Drawing.Size(pw,ph));
+4. RETURN the world extents alongside the capture so the agent can build
+   the mapping outside Rhino:
+     return nAdded + " " + (cam.X+fl) + " " + (cam.Y+fb) + " " +
+                           (cam.X+fr) + " " + (cam.Y+ft);
+   The four numbers are worldXmin, worldYmin, worldXmax, worldYmax of the
+   captured image. With image width W and height H:
+     worldX = Xmin + (px/W)*(Xmax-Xmin)
+     worldY = Ymax - (py/H)*(Ymax-Ymin)   // image Y is top-down
+   Bake these constants into the generation script as a DW(dx,dy) helper
+   so geometry is authored in pixel space and emitted in world space.
+
+CONSISTENCY RULE: capture once, reuse the SAME mapping for every overlay
+in that session. If you re-zoom, re-derive the mapping. A mapping that
+drifts by even a few pixels makes phase/angle judgments worthless.
+
+-------------------------------------------------------------------------
+16.2  BAKE TO A DEDICATED DRAFT LAYER, IDEMPOTENTLY
+-------------------------------------------------------------------------
+- Always bake working geometry to a DRAFT layer (e.g. "PK-DRAFT"), never
+  straight to the final deliverable layer. Promote to the final layer
+  only after visual verification passes.
+- Give the draft layer a loud color (red) so it reads clearly over photo
+  imagery in the capture.
+- Make every bake IDEMPOTENT: at the top of the script, find the layer
+  and DELETE all objects on it before adding new ones. Otherwise repeated
+  iterations pile geometry on top of itself:
+     var lf = rdoc.Layers.FindName(ln);
+     if (lf!=null){ var ex=rdoc.Objects.FindByLayer(lf);
+        if(ex!=null) foreach(var ro in ex) rdoc.Objects.Delete(ro,true); }
+     else { /* create layer */ }
+- Return a COUNT of objects added; a count of 0 is an instant red flag
+  that clipping/intersection logic silently rejected everything.
+
+-------------------------------------------------------------------------
+16.3  THE OVERLAY VERIFICATION LOOP (do this every iteration)
+-------------------------------------------------------------------------
+1. Bake to the draft layer.
+2. Capture the viewport to a PNG (16.1).
+3. Composite/crop the PNG against the source (or just read the capture,
+   which already shows baked lines over the imagery) and READ it back
+   with the image-read tool.
+4. Judge alignment, adjust parameters, re-bake. Expect 2-4 iterations.
+Build a tiny parameterized cropper (System.Drawing) that emits both a
+full-frame overview and zoomed tiles, so each turn you can look broad
+AND tight without re-capturing Rhino.
+
+-------------------------------------------------------------------------
+16.4  TRUST MEASURED DATA OVER EYEBALLED DOWNSAMPLED IMAGES
+-------------------------------------------------------------------------
+The single biggest time-sink lesson: judging angles/spacing from a
+downsampled overview image is UNRELIABLE. Repeated features (car rows,
+facade bays, floor tiles) alias into Moire patterns that read as a
+shallower/false angle. In one task this produced a confident-but-wrong
+"fanning rows" model that took many iterations to unwind.
+  - For any angle or pitch decision, verify on a 1:1 (native-resolution)
+    crop, not the shrunk overview.
+  - When a numeric probe (projection variance, autocorrelation, gradient
+    energy) keeps returning the same value and your eyes disagree, the
+    DATA is usually right. Don't override it repeatedly.
+  - Confirm a candidate angle by drawing it onto a 1:1 crop and reading
+    that back, before building a whole model on the assumption.
+
+-------------------------------------------------------------------------
+16.5  POWERSHELL + /eval QUIRKS SPECIFIC TO UI SCRIPTS
+-------------------------------------------------------------------------
+These compound the general /eval constraints in Section 14:
+- The whole C# snippet is FLATTENED to one line before POSTing. Therefore
+  C# // line comments comment out EVERYTHING after them. Either strip all
+  // comments before sending, or never write them in /eval code. (A long
+  silent-failure was caused by exactly this.)
+- Author the flatten step explicitly and predictably:
+     $code = ($code -split "`r?`n" | ForEach-Object { $_.Trim() }) -join ' '
+- Build output file paths as char arrays too (no quotes survive the JSON
+  body): foreach(int c in new int[]{...}) sb.Append((char)c);
+- Use LOCAL FUNCTIONS for DW()/Bake()/PL() helpers, never Func<>/Action<>
+  (ambiguous with WeaverBird.Core; see Section 14).
+- Give /eval generous timeouts (-TimeoutSec 120); a capture + bake of
+  hundreds of objects plus a redraw can take a couple of seconds and the
+  default timeout is stingy.
+
+-------------------------------------------------------------------------
+16.6  PARAMETRIC GENERATION STRATEGY FOR REPEATED LINEWORK
+-------------------------------------------------------------------------
+When digitizing regular patterns (parking stalls, mullions, pavers):
+- Author in pixel space against the capture, emit world via DW().
+- Drive geometry from a SMALL set of measured parameters (angle, module
+  pitch, depth, phase) rather than tracing every line by hand.
+- Clip generated spines to a hand-digitized boundary polygon using a
+  ray/line-segment intersection test (sort intersection parameters along
+  the ray, pair them, keep interior spans). Verify the intersection
+  denominator sign convention with a trivial case -- a flipped sign
+  silently produces zero output.
+- Partition a region into ZONES when a single angle/pitch does not fit
+  everywhere; probe each zone's parameters independently. Do not force
+  one global value over visibly different sub-areas, but also do not
+  invent per-zone variation that the data does not support.
+- Phase matters: a correctly angled, correctly spaced grid that is offset
+  by half a module still looks wrong. Tune phase last, at 1:1.
