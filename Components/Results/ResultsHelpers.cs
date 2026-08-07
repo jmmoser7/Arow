@@ -29,13 +29,9 @@ namespace AeroGH.Components.Results
                 return false;
             }
 
-            if (!provider.IsAvailable(out var detail))
-            {
-                owner.AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
-                    $"{caseHandle.Engine} is not available: {detail}");
-                return false;
-            }
-
+            // Do NOT call provider.IsAvailable here. Results components only need to read
+            // case files from disk; probing WSL/blueCFD would block the UI thread and would
+            // incorrectly refuse valid result folders when the solver is not installed.
             return true;
         }
 
