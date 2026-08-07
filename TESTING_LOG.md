@@ -33,7 +33,10 @@
 - `ScriptParasiteForDebugging/` committed
 
 ### Phase 1 — .NET SDK + compile gate
-*(pending)*
+- Installed `Microsoft.DotNet.SDK.8` 8.0.423 via winget
+- Compile gate: `dotnet build -f net7.0-windows AeroGH.csproj` → **GREEN**
+- Bug fixed: `ScriptParasiteForDebugging\03_Examples\Example_BoundingBox.cs` was glob-compiled into the .gha; excluded via `Compile Remove` in `AeroGH.csproj` (commit on this branch)
+- Output: `bin\Debug\net7.0-windows\AeroGH.gha`
 
 ### Phase 2 — Load plugin
 *(pending)*
