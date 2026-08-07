@@ -27,6 +27,14 @@
   <ItemGroup>
     <PackageReference Include="Grasshopper" Version="8.0.23304.9001" ExcludeAssets="runtime" />
   </ItemGroup>
+
+  <!-- Live-validation harness and ScriptParasite scripts are not part of the .gha -->
+  <ItemGroup>
+    <Compile Remove="ScriptParasiteForDebugging\**\*" />
+    <Compile Remove="Tests\**\*" />
+    <None Include="ScriptParasiteForDebugging\**\*" />
+    <None Include="Tests\**\*" />
+  </ItemGroup>
   
   <!-- For Windows only builds -->
   <PropertyGroup Condition="$(TargetFramework.Contains('-windows')) or $(TargetFramework.StartsWith('net4'))">
