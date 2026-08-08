@@ -1,0 +1,56 @@
+---
+description: A task is not done until a real .gh definition has been run and visually verified in Grasshopper
+alwaysApply: true
+---
+
+# Nothing is done until it has run in Grasshopper
+
+A component that compiles is not a component that works. A headless test that
+passes is not a workflow that works. The only evidence that counts is a real
+definition, opened in Grasshopper, solved, and looked at.
+
+## The loop
+
+```powershell
+. .\Tests\LiveBench\Gh-Bridge.ps1
+Start-GhBridge -GhFile <path.gh> -Reinstall   # kills Rhino, installs the .gha, opens the file
+Invoke-GhSolveWait -TimeoutSec 900            # streams live progress
+Show-GhReport (Get-GhReport)                  # every component, message, input and output
+Get-GhCanvas -Path <shot.png>                 # then read the PNG back and look at it
+Invoke-GhPy 'result = doc.ObjectCount'        # arbitrary Python inside the session
+```
+
+1. **Run a real definition end to end.**
+   `ScriptParasiteForDebugging\03_Examples\TestCaseOne.gh` is the reference
+   example: real geometry, wired inputs, a solve, results read back out.
+
+2. **Verify in aggregate, not just per component.** Components that each pass in
+   isolation still fail when wired together — wrong patch picked from the domain
+   frame, a handle that carries no domain, a field read that returns the same
+   number 989 times. Assert on the values that come out the far end.
+
+3. **Look at it.** Capture the canvas and read the image back. Text reports do
+   not show red capsules, and they did not show that components were rendering
+   with one input out of ten.
+
+4. **Every new input must be reachable in the UI.** If you added an input and
+   cannot point at a screenshot showing it on the capsule, you did not add it.
+   Check it on a *reopened saved file*, not a freshly placed component.
+
+## What does not count as verification
+
+- `dotnet build` succeeding.
+- GoldenHarness / LiveBench passing. These are necessary, never sufficient.
+- Reasoning about why the code should work.
+- "The inputs are Optional so the definition still loads." That is an argument
+  that nothing broke, not evidence that anything works.
+
+## Reporting
+
+State what you ran, what you saw, and what you did not check. If you could not
+verify something, say so plainly instead of implying it was covered. Never
+report a requested value as if it were a measured one.
+
+When you learn something new about how Rhino/Grasshopper actually behaves,
+append it to `ScriptParasiteForDebugging/00_CustomRules/discoveries.md`
+immediately, in the format that file already uses.

@@ -1,0 +1,49 @@
+---
+description: Input/output design rules for AeroGH Grasshopper components
+globs: Components/**/*.cs,Core/Aero*.cs,Engines/**/*Component.cs
+alwaysApply: false
+---
+
+# Expose inputs, do not hide them
+
+At this stage of development, **add more inputs, not fewer**. Consolidation is a
+later iteration. A knob the user cannot reach is a knob that does not exist.
+
+## Default to Primary
+
+`InputTier.Primary` is the default choice. Use `InputTier.Optional` only when the
+input is genuinely rare, and only after confirming on a canvas screenshot that
+the right-click "Show inputs" menu reveals it and the revealed param survives a
+save/reload cycle.
+
+```csharp
+// BAD - a new physics knob nobody will find
+inputs.AddNumber("Kinematic Viscosity", "nu", "...", InputTier.Optional, 1.5e-5);
+
+// GOOD - visible on the capsule
+inputs.AddNumber("Kinematic Viscosity", "nu", "...", InputTier.Primary, 1.5e-5);
+```
+
+## Read inputs by name, never by index
+
+Hidden or reordered params shift indices. Use the base-class helpers.
+
+```csharp
+// BAD
+da.GetData(3, ref viscosity);
+
+// GOOD
+GetData(da, "Kinematic Viscosity", ref viscosity);
+```
+
+## Give every input a usable default
+
+An input with a sensible persistent default lets the component solve unwired.
+Unwired is a state, not an error: use `RequireInput` for genuinely required
+inputs so the capsule reads "needs X" instead of turning red.
+
+## Changing the input surface
+
+Adding, removing or renaming inputs changes what a saved `.gh` will restore.
+After any such change, re-run and re-capture `TestCaseOne.gh` per the
+verify-in-grasshopper rule, and confirm the param appears on the capsule.

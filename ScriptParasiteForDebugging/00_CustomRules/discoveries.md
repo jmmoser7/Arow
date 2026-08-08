@@ -86,6 +86,20 @@ Read this BEFORE starting work. Append new discoveries immediately.
 **Solution:** `MeshHandle` now carries the `AeroDomain` it was built from and the solve passes it into `CaseSetup`, so the patch map sees the frame. `EnsureFlowDeveloped` fails the solve when the fastest cell is under 5% of the inlet speed.
 **Rule:** Verify a solve with physics, not with residuals. Check the inlet patch area against the domain face it should be (here 22x12 = 264, not 42x12 = 504) and check that the inlet and outlet fluxes balance: `foamPostProcess -func "patchFlowRate(patch=xMin)"`.
 
+## Discovery: a saved .gh never gains inputs added later, and 62% of inputs were hidden
+**Date:** 2026-08-08
+**Problem:** Components appeared to have almost no inputs. `Wind Simulation` showed only Mesh and Boundaries out of ten declared; `Wind Domain (Box)` showed one of twelve. Worse, `Wind Direction` is declared `InputTier.Primary` and appears on a freshly placed component, but was absent from the same component loaded from `TestCaseOne.gh`.
+**Root Cause:** Two independent defects. (1) 102 of 165 declared inputs were `InputTier.Optional`, and `IsVisible` hid every optional input until it was individually ticked in a right-click submenu, so the default component was nearly bare. (2) `AeroComponentBase.Read` reconciled only `_visibleOptional`; `base.Read` restores the parameter list *from the file*, so any input added to the code after a definition was saved never appeared in that definition again — including Primary ones. Adding an input therefore had no effect on existing files, which is why it kept looking like the work had not been done.
+**Solution:** Inverted the tier default to `_hiddenOptional` so every declared input shows unless explicitly hidden, and rewrote `Read` to reconcile the full declared set (inserting missing visible params at their declared index, dropping undeclared unwired ones) for both inputs and outputs.
+**Rule:** Adding a param in code is not adding a param to the user's file. After any input change, reopen an existing saved definition and assert the param is present on the capsule — a fresh drag-from-ribbon instance proves nothing about deserialisation.
+
+## Discovery: a file-queue bridge beats the /eval endpoint for driving Grasshopper
+**Date:** 2026-08-08
+**Problem:** ScriptParasite Remote Control only exists when its component is on the canvas, and its `/eval` JSON parser forbids double quotes, backslashes and newlines, so every string had to be encoded as a char array.
+**Root Cause:** `/eval` takes code through a naive JSON string field, and the component is a canvas object rather than session infrastructure.
+**Solution:** `Tests/LiveBench/gh_bridge.py` launches at Rhino startup via `/runscript`, opens the Grasshopper editor, and drains a directory of `.py` snippets from a `RhinoApp.Idle` handler — already the UI thread, so no marshalling. Snippets are real files, so quotes, backslashes and newlines are all fine. `Tests/LiveBench/Gh-Bridge.ps1` wraps it (`Start-GhBridge`, `Invoke-GhPy`, `Get-GhCanvas`, `Get-GhReport`).
+**Rule:** Use the bridge, not `/eval`, for autonomous Grasshopper work. `Grasshopper.Instances.ActiveCanvas.GetCanvasScreenBuffer(GH_CanvasMode.Export)` gives a real PNG of the canvas — capture and read it back, because red capsules do not show up in text reports.
+
 ## Discovery: a locationInMesh inside a building silently inverts the mesh
 **Date:** 2026-08-08
 **Problem:** snappyHexMesh returned a mesh whose `constant/polyMesh/boundary` held one patch, `geometry`. The tunnel walls were gone and Auto Mesh still reported 49,680 cells and "valid".

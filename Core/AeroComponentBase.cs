@@ -9,8 +9,8 @@ namespace AeroGH.Core
 {
     /// <summary>
     /// Base class for every AeroGH component. Provides:
-    ///   - declarative inputs with Primary/Optional disclosure tiers,
-    ///   - a right-click "Show inputs" menu to reveal/hide Optional inputs,
+    ///   - declarative inputs, all shown by default; Optional ones may be collapsed,
+    ///   - a right-click "Optional inputs" menu to collapse/restore them,
     ///   - by-name data access (robust to hidden inputs shifting indices),
     ///   - a diagnostics funnel that turns engine errors into readable guidance,
     ///   - serialization of which optional inputs are visible.
@@ -21,8 +21,13 @@ namespace AeroGH.Core
     {
         private AeroInputs _inputs;
         private AeroOutputs _outputs;
-        private readonly HashSet<string> _visibleOptional = new HashSet<string>(StringComparer.Ordinal);
-        private readonly HashSet<string> _visibleOptionalOutputs = new HashSet<string>(StringComparer.Ordinal);
+
+        // Which optional params the user has explicitly collapsed. Everything a
+        // component declares is shown by default: a knob nobody can find is a knob
+        // that does not exist, and hunting through a submenu to reveal one is worse
+        // than a tall capsule.
+        private readonly HashSet<string> _hiddenOptional = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _hiddenOptionalOutputs = new HashSet<string>(StringComparer.Ordinal);
 
         protected AeroComponentBase(string name, string nickname, string description, string subCategory)
             : base(name, nickname, description, AeroCategories.Tab, subCategory)
@@ -209,7 +214,7 @@ namespace AeroGH.Core
         // ---- Collapsible inputs: visibility logic -------------------------
 
         private bool IsVisible(AeroInputDef def)
-            => def.IsPrimary || _visibleOptional.Contains(def.Name);
+            => def.IsPrimary || !_hiddenOptional.Contains(def.Name);
 
         private AeroInputDef FindDef(string name)
             => Inputs.Defs.FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.Ordinal));
@@ -233,7 +238,7 @@ namespace AeroGH.Core
             var def = FindDef(name);
             if (def == null || def.IsPrimary) return;
 
-            _visibleOptional.Add(name);
+            _hiddenOptional.Remove(name);
             var param = def.Factory();
             Params.RegisterInputParam(param, DesiredInputIndex(name));
             Params.OnParametersChanged();
@@ -243,10 +248,13 @@ namespace AeroGH.Core
 
         private void HideOptional(string name)
         {
+            var def = FindDef(name);
+            if (def == null || def.IsPrimary) return;
+
             var i = Params.IndexOfInputParam(name);
             if (i < 0)
             {
-                _visibleOptional.Remove(name);
+                _hiddenOptional.Add(name);
                 return;
             }
 
@@ -258,7 +266,7 @@ namespace AeroGH.Core
                 return;
             }
 
-            _visibleOptional.Remove(name);
+            _hiddenOptional.Add(name);
             Params.UnregisterInputParameter(param);
             Params.OnParametersChanged();
             VariableParameterMaintenance();
@@ -276,7 +284,7 @@ namespace AeroGH.Core
         // ---- Collapsible outputs ------------------------------------------
 
         private bool IsVisible(AeroOutputDef def)
-            => def.IsPrimary || _visibleOptionalOutputs.Contains(def.Name);
+            => def.IsPrimary || !_hiddenOptionalOutputs.Contains(def.Name);
 
         private AeroOutputDef FindOutputDef(string name)
             => Outputs.Defs.FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.Ordinal));
@@ -300,7 +308,7 @@ namespace AeroGH.Core
             var def = FindOutputDef(name);
             if (def == null || def.IsPrimary) return;
 
-            _visibleOptionalOutputs.Add(name);
+            _hiddenOptionalOutputs.Remove(name);
             Params.RegisterOutputParam(def.Factory(), DesiredOutputIndex(name));
             Params.OnParametersChanged();
             VariableParameterMaintenance();
@@ -309,10 +317,13 @@ namespace AeroGH.Core
 
         private void HideOptionalOutput(string name)
         {
+            var def = FindOutputDef(name);
+            if (def == null || def.IsPrimary) return;
+
             var i = Params.IndexOfOutputParam(name);
             if (i < 0)
             {
-                _visibleOptionalOutputs.Remove(name);
+                _hiddenOptionalOutputs.Add(name);
                 return;
             }
 
@@ -324,7 +335,7 @@ namespace AeroGH.Core
                 return;
             }
 
-            _visibleOptionalOutputs.Remove(name);
+            _hiddenOptionalOutputs.Add(name);
             Params.UnregisterOutputParameter(param);
             Params.OnParametersChanged();
             VariableParameterMaintenance();
@@ -353,7 +364,7 @@ namespace AeroGH.Core
 
             if (optional.Count > 0)
             {
-                var root = Menu_AppendItem(menu, "Show inputs");
+                var root = Menu_AppendItem(menu, "Optional inputs");
 
                 foreach (var def in optional)
                 {
@@ -378,7 +389,7 @@ namespace AeroGH.Core
 
             if (optionalOutputs.Count > 0)
             {
-                var root = Menu_AppendItem(menu, "Show outputs");
+                var root = Menu_AppendItem(menu, "Optional outputs");
 
                 foreach (var def in optionalOutputs)
                 {
@@ -444,8 +455,8 @@ namespace AeroGH.Core
 
         public override bool Write(GH_IWriter writer)
         {
-            writer.SetString("AeroVisibleOptional", string.Join("|", _visibleOptional));
-            writer.SetString("AeroVisibleOptionalOutputs", string.Join("|", _visibleOptionalOutputs));
+            writer.SetString("AeroHiddenOptional", string.Join("|", _hiddenOptional));
+            writer.SetString("AeroHiddenOptionalOutputs", string.Join("|", _hiddenOptionalOutputs));
             return base.Write(writer);
         }
 
@@ -453,46 +464,81 @@ namespace AeroGH.Core
         {
             var ok = base.Read(reader);
 
-            _visibleOptional.Clear();
-            if (reader.ItemExists("AeroVisibleOptional"))
-            {
-                var raw = reader.GetString("AeroVisibleOptional") ?? string.Empty;
-                foreach (var name in raw.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
-                    _visibleOptional.Add(name);
-            }
+            ReadNameSet(reader, "AeroHiddenOptional", _hiddenOptional);
+            ReadNameSet(reader, "AeroHiddenOptionalOutputs", _hiddenOptionalOutputs);
 
-            // Reconcile: ensure every saved optional input actually exists. In the common
-            // case Grasshopper already restored the params (preserving wires) and this is
-            // a no-op; otherwise we add the missing ones so the layout matches.
-            foreach (var name in _visibleOptional.ToList())
-            {
-                if (Params.IndexOfInputParam(name) < 0)
-                {
-                    var def = FindDef(name);
-                    if (def != null && !def.IsPrimary)
-                        Params.RegisterInputParam(def.Factory(), DesiredInputIndex(name));
-                }
-            }
-
-            _visibleOptionalOutputs.Clear();
-            if (reader.ItemExists("AeroVisibleOptionalOutputs"))
-            {
-                var raw = reader.GetString("AeroVisibleOptionalOutputs") ?? string.Empty;
-                foreach (var name in raw.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
-                    _visibleOptionalOutputs.Add(name);
-            }
-
-            foreach (var name in _visibleOptionalOutputs.ToList())
-            {
-                if (Params.IndexOfOutputParam(name) < 0)
-                {
-                    var def = FindOutputDef(name);
-                    if (def != null && !def.IsPrimary)
-                        Params.RegisterOutputParam(def.Factory(), DesiredOutputIndex(name));
-                }
-            }
+            // base.Read rebuilds the parameter list from the file, so a component that
+            // gained inputs since the definition was saved comes back with the old set
+            // and the new inputs are simply absent. Reconcile against what the component
+            // declares now, or adding an input would never reach an existing file.
+            Reconcile();
 
             return ok;
+        }
+
+        private static void ReadNameSet(GH_IReader reader, string key, HashSet<string> into)
+        {
+            into.Clear();
+            if (!reader.ItemExists(key)) return;
+            var raw = reader.GetString(key) ?? string.Empty;
+            foreach (var name in raw.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                into.Add(name);
+        }
+
+        /// <summary>
+        /// Bring the live parameter list back in line with what the component declares:
+        /// drop params that no longer exist or are collapsed, then insert any missing
+        /// visible ones at their declared position. Wired params are never removed --
+        /// silently cutting a user's wire is worse than showing a stale input.
+        /// </summary>
+        private void Reconcile()
+        {
+            if (Inputs.Defs.Count > 0) ReconcileInputs();
+
+            // Components that override RegisterOutputParams directly declare nothing
+            // here, and an empty declaration must not be read as "remove everything".
+            if (Outputs.Defs.Count > 0) ReconcileOutputs();
+
+            Params.OnParametersChanged();
+            VariableParameterMaintenance();
+        }
+
+        private void ReconcileInputs()
+        {
+            foreach (var p in Params.Input.ToList())
+            {
+                var def = FindDef(p.Name);
+                if ((def == null || !IsVisible(def)) && p.SourceCount == 0)
+                    Params.UnregisterInputParameter(p);
+            }
+
+            var slot = 0;
+            foreach (var def in Inputs.Defs)
+            {
+                if (!IsVisible(def)) continue;
+                if (Params.IndexOfInputParam(def.Name) < 0)
+                    Params.RegisterInputParam(def.Factory(), Math.Min(slot, Params.Input.Count));
+                slot++;
+            }
+        }
+
+        private void ReconcileOutputs()
+        {
+            foreach (var p in Params.Output.ToList())
+            {
+                var def = FindOutputDef(p.Name);
+                if ((def == null || !IsVisible(def)) && p.Recipients.Count == 0)
+                    Params.UnregisterOutputParameter(p);
+            }
+
+            var slot = 0;
+            foreach (var def in Outputs.Defs)
+            {
+                if (!IsVisible(def)) continue;
+                if (Params.IndexOfOutputParam(def.Name) < 0)
+                    Params.RegisterOutputParam(def.Factory(), Math.Min(slot, Params.Output.Count));
+                slot++;
+            }
         }
     }
 }
