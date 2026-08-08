@@ -27,10 +27,13 @@ namespace AeroGH.Components.Visualization
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Values"))
+                return;
+
             var values = new List<double>();
             if (!GetDataList(da, "Values", values) || values.Count == 0)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Values input is required.");
+                ReportUnusableInput("Values", "Values contained no numbers to build a legend from.");
                 return;
             }
 
@@ -49,7 +52,7 @@ namespace AeroGH.Components.Visualization
             da.SetDataList(2, new List<double> { legend.Min, legend.Max });
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Legend");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.ResultLegend);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

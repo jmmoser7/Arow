@@ -1,0 +1,49 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       volScalarField;
+    object      k;
+}
+
+dimensions      [0 2 -2 0 0 0 0];
+internalField   uniform 0.1;
+boundaryField
+{
+    xMin
+    {
+type            atmBoundaryLayerInletK;
+        Uref            8;
+        Zref            10;
+        z0              uniform 0.3;
+        value           uniform 1.249192;
+    }
+    xMax
+    {
+type            inletOutlet;
+        inletValue      uniform 0.1;
+        value           uniform 0.1;
+    }
+    yMin
+    {
+type            slip;
+    }
+    yMax
+    {
+type            slip;
+    }
+    zMin
+    {
+type            kqRWallFunction;
+        value           uniform 0.1;
+    }
+    zMax
+    {
+type            slip;
+    }
+    geometry
+    {
+type            kqRWallFunction;
+        value           uniform 0.1;
+    }
+}

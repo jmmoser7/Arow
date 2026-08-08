@@ -30,10 +30,13 @@ namespace AeroGH.Components.Meshing
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Zone"))
+                return;
+
             IGH_GeometricGoo zoneGoo = null;
             if (!GetData(da, "Zone", ref zoneGoo) || zoneGoo == null)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Zone input is required.");
+                ReportUnusableInput("Zone", "Zone could not be read as geometry.");
                 return;
             }
 
@@ -57,7 +60,7 @@ namespace AeroGH.Components.Meshing
             da.SetData(0, new GH_ObjectWrapper(region));
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("RefRegion");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.RefinementRegion);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

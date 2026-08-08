@@ -28,10 +28,13 @@ namespace AeroGH.Components.Boundary
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Geometry"))
+                return;
+
             var geometry = new List<GeometryBase>();
             if (!BoundaryHelpers.TryCollectSurfaces(this, da, "Geometry", geometry))
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Geometry input is empty or invalid.");
+                ReportUnusableInput("Geometry", "Geometry contained no usable zone volumes.");
                 return;
             }
 
@@ -46,7 +49,7 @@ namespace AeroGH.Components.Boundary
             da.SetData(0, new GH_BoundaryCondition(bc));
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Porous");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.PorousZone);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

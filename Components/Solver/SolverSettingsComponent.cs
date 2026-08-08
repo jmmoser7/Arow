@@ -9,7 +9,7 @@ namespace AeroGH.Components.Solver
     {
         public SolverSettingsComponent()
             : base("Solver Settings", "SolverSet",
-                   "Configure engine, turbulence, and numerical scheme presets.",
+                   "Configure the engine, the question being asked, and the fluid it is asked about.",
                    AeroCategories.Solver) { }
 
         protected override void RegisterAeroInputs(AeroInputs inputs)
@@ -22,6 +22,19 @@ namespace AeroGH.Components.Solver
                            InputTier.Optional, "balanced");
             inputs.AddText("Study Type", "Study", "Study category: wind, transient, buoyancy, or ventilation.",
                            InputTier.Optional, "wind");
+
+            // The fluid used to be a constant buried in the OpenFOAM writer. A lattice engine
+            // derives its whole unit system from it, so it has to be stated once here and
+            // carried to whichever backend is wired up.
+            inputs.AddNumber("Kinematic Viscosity", "Nu",
+                             "Kinematic viscosity in m2/s. Air at 20 C is 1.5e-5. This sets the " +
+                             "Reynolds number, and on a lattice engine it also sets the relaxation time.",
+                             InputTier.Optional, 1.5e-5);
+            inputs.AddNumber("Air Density", "Rho",
+                             "Density in kg/m3. Air at sea level is 1.225. Used to convert the " +
+                             "solved pressure field into pascals.",
+                             InputTier.Optional, 1.225);
+
             inputs.AddParam("Advanced Settings", "Adv", "Advanced numerics overrides.",
                             () => new Param_AeroSettings(), InputTier.Optional);
         }
@@ -39,12 +52,31 @@ namespace AeroGH.Components.Solver
             var schemeText = SolverHelpers.ReadOptionalText(this, da, "Scheme Preset", "balanced");
             var studyText = SolverHelpers.ReadOptionalText(this, da, "Study Type", "wind");
 
+            var viscosity = SolverHelpers.ReadOptionalNumber(this, da, "Kinematic Viscosity", 1.5e-5);
+            var density = SolverHelpers.ReadOptionalNumber(this, da, "Air Density", 1.225);
+
+            if (viscosity <= 0)
+            {
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                    "Kinematic viscosity must be positive. Falling back to air at 1.5e-5 m2/s.");
+                viscosity = 1.5e-5;
+            }
+
+            if (density <= 0)
+            {
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                    "Density must be positive. Falling back to air at 1.225 kg/m3.");
+                density = 1.225;
+            }
+
             var solver = new SolverConfig
             {
                 Engine = SolverHelpers.ParseEngine(engineText),
                 Turbulence = SolverHelpers.ParseTurbulenceModel(turbulenceText),
                 SchemePreset = SolverHelpers.NormalizeSchemePreset(schemeText),
                 Study = SolverHelpers.ParseStudyType(studyText),
+                KinematicViscosity = viscosity,
+                Density = density,
             };
 
             GH_AeroSettings advGoo = null;
@@ -54,7 +86,7 @@ namespace AeroGH.Components.Solver
             da.SetData(0, new GH_SolverConfig(solver));
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("SolverSet");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.SolverSettings);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

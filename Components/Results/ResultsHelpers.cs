@@ -17,7 +17,7 @@ namespace AeroGH.Components.Results
             provider = null;
             if (caseHandle == null)
             {
-                owner.AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Case handle is required.");
+                owner.ReportUnusableInput("Case", "Case could not be read as a CFD case.");
                 return false;
             }
 
@@ -32,6 +32,17 @@ namespace AeroGH.Components.Results
             // Do NOT call provider.IsAvailable here. Results components only need to read
             // case files from disk; probing WSL/blueCFD would block the UI thread and would
             // incorrectly refuse valid result folders when the solver is not installed.
+
+            // A case that never solved has nothing to read. Say so plainly instead of
+            // letting the field reader fail with a missing-file message.
+            if (!caseHandle.Solved && caseHandle.Times.Count == 0)
+            {
+                owner.AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                    "This case has no results yet. Run the solver component first, " +
+                    "then check its Status output.");
+                return false;
+            }
+
             return true;
         }
 

@@ -15,6 +15,13 @@ namespace AeroGH.Core.Model
         /// <summary>Numerical scheme preset: "robust", "balanced", or "accurate".</summary>
         public string SchemePreset { get; set; } = "balanced";
 
+        // ---- Fluid properties ----
+        /// <summary>Kinematic viscosity in m^2/s. Air at 20 C.</summary>
+        public double KinematicViscosity { get; set; } = 1.5e-5;
+
+        /// <summary>Density in kg/m^3. Air at 20 C and sea level.</summary>
+        public double Density { get; set; } = 1.225;
+
         // ---- Buoyancy parameters (Study == Buoyancy / NaturalVentilation) ----
         /// <summary>Gravity vector magnitude direction is -Z by default (m/s^2).</summary>
         public double Gravity { get; set; } = 9.81;

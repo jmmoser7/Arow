@@ -23,10 +23,13 @@ namespace AeroGH.Components.Utilities
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Log Text"))
+                return;
+
             string logText = null;
             if (!GetData(da, "Log Text", ref logText))
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Log Text is required.");
+                ReportUnusableInput("Log Text", "Log Text could not be read as text.");
                 return;
             }
 
@@ -35,7 +38,7 @@ namespace AeroGH.Components.Utilities
             da.SetDataList(1, diagnosis.Suggestions);
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Diag");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.Diagnostics);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

@@ -136,41 +136,86 @@ public class Script_Instance : GH_ScriptInstance
         Component.NickName = "AGHTest";
         Component.Description = "Overnight live-validation runner for AeroGH backend logic.";
       }
-      string suiteName = string.IsNullOrWhiteSpace(Suite) ? "W10_PathTranslate" : Suite.Trim();
+      string suiteName = string.IsNullOrWhiteSpace(Suite) ? "W1_Domain" : Suite.Trim();
       if (!Run) { Report = "Idle|" + suiteName; return; }
       if (Aero() == null) { Report = "FATAL|AeroGH not loaded"; return; }
 
       // === SUITE BODY ===
-      Case("to_wsl_drive", () => {
-        string wsl = (string)InvokeStatic("AeroGH.Engines.OpenFoamPathTranslator", "ToWsl",
-          new Type[]{ typeof(string) }, @"C:\Users\test\case");
-        Check("to_wsl", wsl == "/mnt/c/Users/test/case", "wsl=" + wsl);
+      Case("flow_0", () => {
+        var v = (Vector3d)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "FlowDirection",
+          new Type[]{ typeof(double) }, 0.0);
+        CheckClose("flow0_x", v.X, 0.0, 1e-9);
+        CheckClose("flow0_y", v.Y, -1.0, 1e-9);
       });
-      Case("from_wsl_roundtrip", () => {
-        string win = (string)InvokeStatic("AeroGH.Engines.OpenFoamPathTranslator", "FromWsl",
-          new Type[]{ typeof(string) }, "/mnt/d/data/of");
-        Check("from_wsl", win.Equals(@"D:\data\of", StringComparison.OrdinalIgnoreCase), "win=" + win);
+      Case("flow_90", () => {
+        var v = (Vector3d)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "FlowDirection",
+          new Type[]{ typeof(double) }, 90.0);
+        CheckClose("flow90_x", v.X, -1.0, 1e-9);
+        CheckClose("flow90_y", v.Y, 0.0, 1e-9);
       });
-      Case("bash_quote_space", () => {
-        string q = (string)InvokeStatic("AeroGH.Engines.OpenFoamPathTranslator", "BashQuote",
-          new Type[]{ typeof(string) }, "/mnt/c/my case");
-        Check("bash_quote", q == "'/mnt/c/my case'", "q=" + q);
+      Case("flow_180", () => {
+        var v = (Vector3d)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "FlowDirection",
+          new Type[]{ typeof(double) }, 180.0);
+        CheckClose("flow180_x", v.X, 0.0, 1e-9);
+        CheckClose("flow180_y", v.Y, 1.0, 1e-9);
       });
-      Case("bash_quote_apostrophe", () => {
-        string q = (string)InvokeStatic("AeroGH.Engines.OpenFoamPathTranslator", "BashQuote",
-          new Type[]{ typeof(string) }, "a'b");
-        Check("bash_apos", q.Contains("'\\''") || q == "'a'\\''b'", "q=" + q);
+      Case("flow_270", () => {
+        var v = (Vector3d)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "FlowDirection",
+          new Type[]{ typeof(double) }, 270.0);
+        CheckClose("flow270_x", v.X, 1.0, 1e-9);
+        CheckClose("flow270_y", v.Y, 0.0, 1e-9);
       });
-      Case("cmd_escape", () => {
-        string e = (string)InvokeStatic("AeroGH.Engines.OpenFoamPathTranslator", "CmdEscape",
-          new Type[]{ typeof(string) }, "say \"hi\"");
-        Check("cmd_esc", e == "say \\\"hi\\\"", "e=" + e);
+      Case("blockage_simple", () => {
+        // Building 10x10 footprint, height 20; flow +Y; inlet area 100*40=4000
+        var box = new BoundingBox(new Point3d(0,0,0), new Point3d(10,10,20));
+        var flow = new Vector3d(0,1,0);
+        double ratio = (double)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "ComputeBlockageRatio",
+          new Type[]{ typeof(BoundingBox), typeof(double), typeof(Vector3d), typeof(double) },
+          box, 0.0, flow, 4000.0);
+        // frontal = width(10)*height(20)=200; 200/4000=0.05
+        CheckClose("blockage", ratio, 0.05, 1e-9);
       });
-      Case("empty_paths", () => {
-        string a = (string)InvokeStatic("AeroGH.Engines.OpenFoamPathTranslator", "ToWsl", new Type[]{ typeof(string) }, "");
-        string b = (string)InvokeStatic("AeroGH.Engines.OpenFoamPathTranslator", "BashQuote", new Type[]{ typeof(string) }, new object[]{ null });
-        Check("empty_towsl", a == "", "a=" + a);
-        Check("null_bash", b == "''", "b=" + b);
+      Case("origin_warning", () => {
+        var warnings = new List<string>();
+        var far = new BoundingBox(new Point3d(20000,0,0), new Point3d(20010,10,10));
+        InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "AppendOriginWarning",
+          new Type[]{ typeof(BoundingBox), typeof(ICollection<string>), typeof(double) },
+          far, warnings, 10000.0);
+        Check("origin_warn", warnings.Count > 0, "count=" + warnings.Count);
+      });
+      Case("blockage_warning", () => {
+        var warnings = new List<string>();
+        InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "AppendBlockageWarning",
+          new Type[]{ typeof(double), typeof(ICollection<string>), typeof(double) },
+          0.05, warnings, 0.03);
+        Check("blockage_warn", warnings.Count > 0, "count=" + warnings.Count);
+      });
+      Case("build_oriented_box", () => {
+        var flow = new Vector3d(0,1,0);
+        var lateral = new Vector3d(1,0,0);
+        var brep = (Brep)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "BuildOrientedBox",
+          null, Point3d.Origin, flow, lateral, 0.0, 10.0, -5.0, 5.0, 0.0, 8.0);
+        Check("oriented_box", brep != null && brep.IsValid, brep == null ? "null" : "valid=" + brep.IsValid);
+        var bb = brep.GetBoundingBox(true);
+        CheckClose("box_zmin", bb.Min.Z, 0.0, 1e-6);
+        CheckClose("box_zmax", bb.Max.Z, 8.0, 1e-6);
+        Check("box_above_ground", bb.Min.Z >= -1e-6 && bb.Max.Z > bb.Min.Z + 1e-6, "z=" + bb.Min.Z + ".." + bb.Max.Z);
+      });
+      Case("oriented_box_north_wind", () => {
+        // Meteorological 0Â° => flow âˆ’Y; lateral = ZÃ—flow = +X. Domain must rise +Z, not bury below ground.
+        var flow = (Vector3d)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "FlowDirection",
+          new Type[]{ typeof(double) }, 0.0);
+        var lateral = Vector3d.CrossProduct(Vector3d.ZAxis, flow);
+        lateral.Unitize();
+        var geom = new BoundingBox(new Point3d(0,0,0), new Point3d(20,15,40));
+        var brep = (Brep)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "BuildOrientedBox",
+          null, Point3d.Origin, flow, lateral, -60.0, 240.0, -100.0, 120.0, 0.0, 240.0);
+        var bb = brep.GetBoundingBox(true);
+        Check("north_above", bb.Min.Z >= -1e-6, "zmin=" + bb.Min.Z);
+        Check("north_top", bb.Max.Z > 40.0, "zmax=" + bb.Max.Z);
+        bool contains = (bool)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "BoundsContain",
+          new Type[]{ typeof(BoundingBox), typeof(BoundingBox), typeof(double) }, bb, geom, 1e-6);
+        Check("north_encloses", contains, "domain=" + bb.Min + ".." + bb.Max);
       });
 
       // === END SUITE BODY ===

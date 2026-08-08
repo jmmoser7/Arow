@@ -25,6 +25,46 @@ namespace AeroGH.Core
         NaturalVentilation = 3,
     }
 
+    /// <summary>
+    /// How an engine arrives at a steady answer. A RANS code iterates to a steady state and
+    /// judges it by residual drop; a lattice-Boltzmann code is inherently transient and can
+    /// only produce the equivalent by averaging a window once the start-up has washed out.
+    /// The distinction has to be explicit, because the two are not the same number.
+    /// </summary>
+    public enum SteadyStrategy
+    {
+        SteadyState = 0,
+        TimeAveraged = 1,
+    }
+
+    /// <summary>
+    /// How much trust a result carries. Engines that cannot represent aerodynamic roughness
+    /// or resolve the near-wall layer produce useful comparative pictures but not numbers
+    /// to certify a comfort criterion against, and results say so rather than implying it.
+    /// </summary>
+    public enum FidelityTier
+    {
+        /// <summary>Qualitative: flow patterns and relative comparisons only.</summary>
+        Preview = 0,
+        /// <summary>Quantitative, subject to the usual meshing and turbulence caveats.</summary>
+        Engineering = 1,
+    }
+
+    /// <summary>
+    /// How an engine turns the domain into cells. The choice is not a detail: a body-fitted
+    /// mesh can refine where it matters, while a uniform lattice has to resolve the whole
+    /// domain at the finest size it needs anywhere, which is where its cost comes from.
+    /// </summary>
+    public enum DiscretizationStrategy
+    {
+        /// <summary>Body-fitted unstructured cells (blockMesh plus snappyHexMesh).</summary>
+        BodyFittedUnstructured = 0,
+        /// <summary>One cell size everywhere, geometry voxelized into it.</summary>
+        UniformLattice = 1,
+        /// <summary>Cartesian lattice with locally refined blocks.</summary>
+        RefinedLattice = 2,
+    }
+
     /// <summary>Shape of the auto-generated CFD domain.</summary>
     public enum DomainKind
     {
@@ -65,19 +105,6 @@ namespace AeroGH.Core
         FixedTemperature = 0,
         HeatFlux = 1,
         Adiabatic = 2,
-    }
-
-    /// <summary>Known CFD field names (string field names remain valid for custom fields).</summary>
-    public enum FieldKind
-    {
-        Velocity = 0,   // U
-        Pressure = 1,   // p
-        TurbulentKineticEnergy = 2, // k
-        DissipationRate = 3, // epsilon
-        SpecificDissipation = 4, // omega
-        Temperature = 5, // T
-        TurbulentViscosity = 6, // nut
-        AgeOfAir = 7,
     }
 
     /// <summary>Pedestrian wind-comfort classification standard.</summary>

@@ -32,6 +32,12 @@ namespace AeroGH.Components.Results
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!InputIsSupplied("Residuals") && !InputIsSupplied("Case"))
+            {
+                RequireInput("Residuals");
+                return;
+            }
+
             GH_Residuals resGoo = null;
             var hasResiduals = GetData(da, "Residuals", ref resGoo) && resGoo?.Value != null;
 
@@ -46,7 +52,8 @@ namespace AeroGH.Components.Results
                     return;
                 }
 
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Residuals or Case input is required.");
+                ReportUnusableInput("Residuals",
+                    "Residuals could not be read. Connect the Residuals output of a solver component.");
                 return;
             }
 
@@ -70,7 +77,7 @@ namespace AeroGH.Components.Results
             da.SetData(2, text);
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("ConvInspect");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.ConvergenceInspector);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

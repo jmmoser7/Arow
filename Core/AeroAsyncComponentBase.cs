@@ -19,11 +19,33 @@ namespace AeroGH.Core
         public Exception Error { get; set; }
         public bool Cancelled { get; set; }
 
+        /// <summary>Set by <see cref="GetData"/> when there is nothing worth running.</summary>
+        public bool Aborted { get; set; }
+
+        /// <summary>The component this worker belongs to; needed for by-name output access.</summary>
+        public AeroComponentBase Parent { get; internal set; }
+
+        /// <summary>
+        /// What the capsule should say once the run finishes. Left null it reads "Done",
+        /// which tells the user nothing about what they just waited for.
+        /// </summary>
+        public string StatusMessage { get; set; }
+
         public readonly List<(GH_RuntimeMessageLevel Level, string Text)> Messages
             = new List<(GH_RuntimeMessageLevel, string)>();
 
         protected void AddMessage(GH_RuntimeMessageLevel level, string text)
             => Messages.Add((level, text));
+
+        /// <summary>Stop before any background work starts, reporting why.</summary>
+        protected void Abort(GH_RuntimeMessageLevel level, string text)
+        {
+            Aborted = true;
+            AddMessage(level, text);
+        }
+
+        /// <summary>Stop quietly: a required input simply is not wired yet.</summary>
+        protected void AbortAwaitingInput() => Aborted = true;
 
         /// <summary>Collect inputs from the canvas (UI thread).</summary>
         public abstract void GetData(IGH_DataAccess da, AeroComponentBase parent);
@@ -107,7 +129,20 @@ namespace AeroGH.Core
             CancelRunningTask();
 
             var w = CreateWorker();
+            w.Parent = this;
             w.GetData(da, this);
+
+            // Nothing worth running: the definition is unfinished, or the inputs were
+            // rejected outright. Report here rather than launching a solve that would only
+            // deliver the same complaint a second later.
+            if (w.Aborted || IsAwaitingInput)
+            {
+                foreach (var m in w.Messages)
+                    AddRuntimeMessage(m.Level, m.Text);
+                Message = null;
+                return;
+            }
+
             _worker = w;
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
@@ -142,7 +177,10 @@ namespace AeroGH.Core
             {
                 if (!ReferenceEquals(worker, _worker)) return; // superseded by a newer run
                 _hasResult = true;
-                Message = worker.Cancelled ? "Cancelled" : (worker.Error != null ? "Error" : "Done");
+                Message = worker.Cancelled ? "Cancelled"
+                        : worker.Error != null ? "Error"
+                        : string.IsNullOrWhiteSpace(worker.StatusMessage) ? "Done"
+                        : worker.StatusMessage;
                 ExpireSolution(true);
             }));
         }

@@ -30,10 +30,13 @@ namespace AeroGH.Components.Visualization
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Field"))
+                return;
+
             GH_FieldResult fieldGoo = null;
             if (!GetData(da, "Field", ref fieldGoo) || fieldGoo?.Value == null)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Field input is required.");
+                ReportUnusableInput("Field", "Field could not be read. Connect a results component output.");
                 return;
             }
 
@@ -81,7 +84,7 @@ namespace AeroGH.Components.Visualization
             da.SetDataList(1, colours);
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Glyphs");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.VectorGlyphs);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

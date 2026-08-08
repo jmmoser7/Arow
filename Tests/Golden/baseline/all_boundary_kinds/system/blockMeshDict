@@ -1,0 +1,36 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      blockMeshDict;
+}
+
+convertToMeters 1;
+
+vertices
+(
+    (0 0 0)
+    (120 0 0)
+    (120 90 0)
+    (0 90 0)
+    (0 0 45)
+    (120 0 45)
+    (120 90 45)
+    (0 90 45)
+);
+
+blocks
+(
+    hex (0 1 2 3 4 5 6 7) (62 46 23) simpleGrading (1 1 1)
+);
+
+boundary
+(
+    xMin { type patch; faces ((0 4 7 3)); }
+    xMax { type patch; faces ((1 2 6 5)); }
+    yMin { type patch; faces ((0 1 5 4)); }
+    yMax { type patch; faces ((3 7 6 2)); }
+    zMin { type wall; faces ((0 3 2 1)); }
+    zMax { type patch; faces ((4 5 6 7)); }
+);

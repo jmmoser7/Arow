@@ -12,8 +12,15 @@ obj/
 
 # Rhino / Grasshopper
 *.ghx.bak
+*.gh.bak
 *.3dmbak
 *.rhl
+# Grasshopper's own timestamped autosaves, e.g. "TestCaseOne [Aug-07 '26, 1221].gh"
+*[[]*[]].gh
+
+# Golden harness output. baseline/ is the committed reference; candidate/ is
+# rewritten on every run that is not -Update.
+Tests/Golden/candidate/
 
 # OS
 Thumbs.db

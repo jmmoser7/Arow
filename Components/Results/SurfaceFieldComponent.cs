@@ -32,17 +32,22 @@ namespace AeroGH.Components.Results
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            var haveCase = RequireInput("Case");
+            var haveSurfaces = RequireInput("Surfaces");
+            if (!haveCase || !haveSurfaces)
+                return;
+
             GH_CaseHandle caseGoo = null;
             if (!GetData(da, "Case", ref caseGoo) || caseGoo?.Value == null)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Case input is required.");
+                ReportUnusableInput("Case", "Case could not be read. Connect the Case output of a solver component.");
                 return;
             }
 
             var goos = new List<IGH_Goo>();
             if (!GetDataList(da, "Surfaces", goos) || goos.Count == 0)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "At least one surface is required.");
+                ReportUnusableInput("Surfaces", "Surfaces contained no usable geometry to sample.");
                 return;
             }
 
@@ -115,7 +120,7 @@ namespace AeroGH.Components.Results
             }
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("SurfField");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.SurfaceField);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

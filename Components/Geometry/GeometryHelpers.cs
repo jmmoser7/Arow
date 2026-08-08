@@ -20,6 +20,47 @@ namespace AeroGH.Components.Geometry
             return v;
         }
 
+        /// <summary>
+        /// Wind frame for a domain: X along the flow, Y lateral, Z up. <paramref name="basePlane"/>
+        /// defines "up" (its normal) and the datum for the meteorological angle, so a site on a
+        /// tilted or rotated plane gets a tunnel aligned to that plane rather than to world XY.
+        /// </summary>
+        public static Plane WindFrame(Plane basePlane, double directionDegrees)
+        {
+            var up = basePlane.ZAxis;
+            if (!up.Unitize()) up = Vector3d.ZAxis;
+
+            // Direction 0 means wind FROM the base plane's +Y, so the air travels along -Y.
+            var rad = directionDegrees * Math.PI / 180.0;
+            var flow = -Math.Sin(rad) * basePlane.XAxis - Math.Cos(rad) * basePlane.YAxis;
+            if (!flow.Unitize()) flow = -basePlane.YAxis;
+
+            var lateral = Vector3d.CrossProduct(up, flow);
+            if (!lateral.Unitize()) lateral = basePlane.XAxis;
+
+            // X x Y = flow x (up x flow) = up, so the box grows upward from its base.
+            return new Plane(basePlane.Origin, flow, lateral);
+        }
+
+        /// <summary>
+        /// Bounds of <paramref name="geometry"/> expressed in <paramref name="frame"/> coordinates.
+        /// Tighter than transforming a world bounding box, which is what makes an off-axis wind
+        /// direction cost no more cells than an on-axis one.
+        /// </summary>
+        public static BoundingBox BoundsInFrame(IEnumerable<GeometryBase> geometry, Plane frame)
+        {
+            var toFrame = Transform.ChangeBasis(Plane.WorldXY, frame);
+            var box = BoundingBox.Empty;
+            foreach (var g in geometry)
+            {
+                if (g == null) continue;
+                var b = g.GetBoundingBox(toFrame);
+                if (b.IsValid)
+                    box = box.IsValid ? BoundingBox.Union(box, b) : b;
+            }
+            return box;
+        }
+
         public static bool TryCollectGeometry(IGH_DataAccess da, AeroGH.Core.AeroComponentBase component,
             string inputName, List<GeometryBase> geometry)
         {
@@ -104,16 +145,41 @@ namespace AeroGH.Components.Geometry
         public static Brep BuildOrientedBox(Point3d origin, Vector3d flow, Vector3d lateral,
             double minFlow, double maxFlow, double minLat, double maxLat, double minZ, double maxZ)
         {
-            var plane = new Plane(origin, lateral, flow);
+            // X=flow, Y=lateral => Z = flow × lateral.
+            // When lateral = WorldZ × flow this yields +WorldZ, so height grows upward.
+            // (X=lateral, Y=flow previously produced Z=−WorldZ and buried the domain below ground.)
+            var plane = new Plane(origin, flow, lateral);
             plane.Origin = origin + flow * minFlow + lateral * minLat + Vector3d.ZAxis * minZ;
 
-            var width = maxLat - minLat;
             var length = maxFlow - minFlow;
+            var width = maxLat - minLat;
             var height = maxZ - minZ;
-            var intervalX = new Interval(0, width);
-            var intervalY = new Interval(0, length);
+            var intervalX = new Interval(0, length);
+            var intervalY = new Interval(0, width);
             var intervalZ = new Interval(0, height);
             return new Box(plane, intervalX, intervalY, intervalZ).ToBrep();
+        }
+
+        /// <summary>
+        /// True when <paramref name="inner"/> lies inside <paramref name="outer"/> on all axes
+        /// (inclusive), within <paramref name="tol"/>.
+        /// </summary>
+        public static bool BoundsContain(BoundingBox outer, BoundingBox inner, double tol = 1e-6)
+        {
+            if (!outer.IsValid || !inner.IsValid) return false;
+            return outer.Min.X <= inner.Min.X + tol
+                && outer.Max.X >= inner.Max.X - tol
+                && outer.Min.Y <= inner.Min.Y + tol
+                && outer.Max.Y >= inner.Max.Y - tol
+                && outer.Min.Z <= inner.Min.Z + tol
+                && outer.Max.Z >= inner.Max.Z - tol;
+        }
+
+        public static void AppendEnclosureWarning(BoundingBox domainBounds, BoundingBox geometryBounds,
+            ICollection<string> warnings)
+        {
+            if (!BoundsContain(domainBounds, geometryBounds))
+                warnings.Add("Domain does not enclose input geometry (check wind-aligned box construction / ground level).");
         }
 
         public static void AppendOriginWarning(BoundingBox geometryBounds, ICollection<string> warnings,
@@ -132,13 +198,32 @@ namespace AeroGH.Components.Geometry
                 warnings.Add($"Frontal blockage {blockageRatio:P1} exceeds best-practice limit (~{limit:P0}). Enlarge upstream/lateral padding.");
         }
 
+        /// <summary>
+        /// Directional blockage from Blocken (2015). A wide, low building can satisfy the 3%
+        /// frontal limit and every height-multiple clearance and still be accelerated by the
+        /// side walls, because the frontal ratio averages the two directions. Checking width
+        /// and height separately against 17% catches that case (0.17² ≈ 3%).
+        /// </summary>
+        public static void AppendDirectionalBlockageWarnings(double lateralRatio, double verticalRatio,
+            ICollection<string> warnings, double limit = 0.17)
+        {
+            if (lateralRatio > limit)
+                warnings.Add($"Geometry spans {lateralRatio:P0} of the domain width (limit ~{limit:P0}). " +
+                             "Widen the lateral padding; the side walls are accelerating the flow.");
+            if (verticalRatio > limit)
+                warnings.Add($"Geometry spans {verticalRatio:P0} of the domain height (limit ~{limit:P0}). " +
+                             "Raise the top padding.");
+        }
+
         public static double ReadOptionalNumber(AeroGH.Core.AeroComponentBase component, IGH_DataAccess da,
             string name, double fallback)
         {
+            // Ask the parameter, rather than checking for a wire. A collapsed input that the
+            // user revealed and typed a number into has no source but does have data, and
+            // silently ignoring it is exactly the black-box behaviour these inputs exist to
+            // remove.
             double value = fallback;
-            if (component.InputHasData(name))
-                component.GetData(da, name, ref value);
-            return value;
+            return component.GetData(da, name, ref value) ? value : fallback;
         }
 
         private static double Dot(Vector3d axis, Point3d pt)

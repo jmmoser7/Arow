@@ -33,10 +33,13 @@ namespace AeroGH.Components.Results
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Case"))
+                return;
+
             GH_CaseHandle caseGoo = null;
             if (!GetData(da, "Case", ref caseGoo) || caseGoo?.Value == null)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Case input is required.");
+                ReportUnusableInput("Case", "Case could not be read. Connect the Case output of a solver component.");
                 return;
             }
 
@@ -68,7 +71,7 @@ namespace AeroGH.Components.Results
             }
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("LoadRes");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.LoadResults);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

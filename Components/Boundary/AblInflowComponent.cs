@@ -27,10 +27,13 @@ namespace AeroGH.Components.Boundary
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Reference Speed"))
+                return;
+
             double speed = 0;
             if (!GetData(da, "Reference Speed", ref speed))
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Reference Speed is required.");
+                ReportUnusableInput("Reference Speed", "Reference Speed could not be read as a number.");
                 return;
             }
 
@@ -46,7 +49,7 @@ namespace AeroGH.Components.Boundary
             da.SetData(0, new GH_BoundaryCondition(bc));
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("ABL");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.AblInflow);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

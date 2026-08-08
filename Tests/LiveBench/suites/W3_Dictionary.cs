@@ -1,4 +1,4 @@
-// Grasshopper Script Instance
+﻿// Grasshopper Script Instance
 #region Usings
 using System;
 using System.Collections;
@@ -81,6 +81,40 @@ public class Script_Instance : GH_ScriptInstance
     Check(name, ok, "actual=" + actual.ToString(CultureInfo.InvariantCulture)
       + " expected=" + expected.ToString(CultureInfo.InvariantCulture)
       + " tol=" + tol.ToString(CultureInfo.InvariantCulture));
+  }
+
+  /// <summary>The "type" keyword of one patch inside a 0/ field's boundaryField.</summary>
+  string PatchType(string field, string patch)
+  {
+    int at = field.IndexOf("\n    " + patch + "\n", StringComparison.Ordinal);
+    if (at < 0) return "(missing)";
+    int typeAt = field.IndexOf("type", at, StringComparison.Ordinal);
+    if (typeAt < 0) return "(no type)";
+    int end = field.IndexOf(';', typeAt);
+    if (end < 0) return "(unterminated)";
+    return field.Substring(typeAt + 4, end - typeAt - 4).Trim();
+  }
+
+  List<Point3d> ParseVertices(string blockMeshDict)
+  {
+    var pts = new List<Point3d>();
+    int open = blockMeshDict.IndexOf("vertices", StringComparison.Ordinal);
+    int close = open < 0 ? -1 : blockMeshDict.IndexOf(");", open, StringComparison.Ordinal);
+    if (open < 0 || close < 0) return pts;
+
+    foreach (var line in blockMeshDict.Substring(open, close - open).Split('\n'))
+    {
+      var t = line.Trim();
+      if (t.Length < 7 || t[0] != '(' || t[t.Length - 1] != ')') continue;
+      var parts = t.Substring(1, t.Length - 2).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+      if (parts.Length != 3) continue;
+      double x, y, z;
+      if (double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out x) &&
+          double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out y) &&
+          double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out z))
+        pts.Add(new Point3d(x, y, z));
+    }
+    return pts;
   }
 
   delegate void TestCase();
@@ -188,6 +222,78 @@ public class Script_Instance : GH_ScriptInstance
         Check("has_U", File.Exists(Path.Combine(caseDir, "0", "U")), "U");
         Check("has_p", File.Exists(Path.Combine(caseDir, "0", "p")), "p");
         Check("has_fvSchemes", File.Exists(Path.Combine(caseDir, "system", "fvSchemes")), "fvSchemes");
+      });
+      // A wind-aligned domain is meshed in its own frame, so blockMesh's xMin/xMax are the
+      // ends of the tunnel whatever the compass direction. Deriving the inlet from world
+      // axes instead once put the fixed inflow on a side wall, where it is tangential to
+      // its own patch: the solver ran happily and no air ever entered the domain.
+      Case("oriented_inlet_is_tunnel_end", () => {
+        var caseDir = Path.Combine(Sandbox(), "cases", "w3_oriented");
+        if (Directory.Exists(caseDir)) Directory.Delete(caseDir, true);
+        Directory.CreateDirectory(caseDir);
+
+        // Wind from the north: flow runs along world -Y, so the frame X axis is (0,-1,0),
+        // the tunnel is long in Y, and the inlet face spans X and Z.
+        var flow = new Vector3d(0, -1, 0);
+        var frame = new Plane(Point3d.Origin, flow, Vector3d.CrossProduct(Vector3d.ZAxis, flow));
+        var extents = new Interval[] {
+          new Interval(-11, 31),
+          new Interval(-11, 11),
+          new Interval(-1, 11),
+        };
+
+        var domainType = T("AeroGH.Core.Model.AeroDomain");
+        var domain = Activator.CreateInstance(domainType);
+        domainType.GetProperty("Bounds").SetValue(domain,
+          new BoundingBox(new Point3d(-11, -31, -1), new Point3d(11, 11, 11)), null);
+        domainType.GetProperty("GroundPlane").SetValue(domain, Plane.WorldXY, null);
+        domainType.GetProperty("Frame").SetValue(domain, (Plane?)frame, null);
+        domainType.GetProperty("LocalExtents").SetValue(domain, extents, null);
+
+        var bcType = T("AeroGH.Core.Model.BoundaryCondition");
+        var inflow = Activator.CreateInstance(bcType);
+        bcType.GetProperty("Kind").SetValue(inflow, GetEnum("AeroGH.Core.BoundaryKind", "UniformInflow"), null);
+        bcType.GetProperty("ReferenceSpeed").SetValue(inflow, 11.0, null);
+        bcType.GetProperty("DirectionDegrees").SetValue(inflow, 0.0, null);
+
+        var setupType = T("AeroGH.Core.CaseSetup");
+        var setup = Activator.CreateInstance(setupType);
+        setupType.GetProperty("Name").SetValue(setup, "w3o", null);
+        setupType.GetProperty("ProjectDirectory").SetValue(setup, caseDir, null);
+        setupType.GetProperty("Domain").SetValue(setup, domain, null);
+        ((IList)setupType.GetProperty("BoundaryConditions").GetValue(setup, null)).Add(inflow);
+
+        var solver = Activator.CreateInstance(T("AeroGH.Core.Model.SolverConfig"));
+        T("AeroGH.Core.Model.SolverConfig").GetProperty("Study").SetValue(solver, GetEnum("AeroGH.Core.StudyType", "SteadyWind"), null);
+        setupType.GetProperty("Solver").SetValue(setup, solver, null);
+        setupType.GetProperty("Run").SetValue(setup, Activator.CreateInstance(T("AeroGH.Core.Model.RunConfig")), null);
+
+        var sink = T("AeroGH.Core.NullProgressSink").GetField("Instance").GetValue(null);
+        InvokeStatic("AeroGH.Engines.OpenFoam.OpenFoamDictionaryWriter", "WriteCase", null, setup, caseDir, sink);
+
+        var u = File.ReadAllText(Path.Combine(caseDir, "0", "U"));
+        Check("inlet_on_xMin", PatchType(u, "xMin") == "fixedValue", "xMin=" + PatchType(u, "xMin"));
+        Check("outlet_on_xMax", PatchType(u, "xMax").Contains("pressureInletOutletVelocity"), "xMax=" + PatchType(u, "xMax"));
+        Check("side_yMin_slip", PatchType(u, "yMin") == "slip", "yMin=" + PatchType(u, "yMin"));
+        Check("side_yMax_slip", PatchType(u, "yMax") == "slip", "yMax=" + PatchType(u, "yMax"));
+
+        // The tunnel must be meshed in the frame too, or the patch names would refer to
+        // faces of a different box than the one the boundary conditions were mapped onto.
+        var specType = T("AeroGH.Core.Model.MeshSpec");
+        var spec = Activator.CreateInstance(specType);
+        specType.GetProperty("Domain").SetValue(spec, domain, null);
+        InvokeStatic("AeroGH.Engines.OpenFoam.OpenFoamDictionaryWriter", "WriteBlockMeshDict", null, spec, caseDir);
+
+        var meshDict = File.ReadAllText(Path.Combine(caseDir, "system", "blockMeshDict"));
+        Check("xMin_face_defined", meshDict.Contains("xMin { type patch; faces ((0 4 7 3)); }"), "face list");
+
+        // Vertex 0 is the frame origin corner and vertex 1 steps along the flow, so the two
+        // must be 42 m apart in world Y; vertex 3 steps laterally, 22 m away in world X.
+        var v = ParseVertices(meshDict);
+        Check("tunnel_runs_along_flow", v.Count == 8 && Math.Abs(v[1].Y - v[0].Y) > 41.9,
+          v.Count == 8 ? "v0=" + v[0] + " v1=" + v[1] : "vertices=" + v.Count);
+        Check("inlet_face_is_short_end", v.Count == 8 && Math.Abs(v[3].X - v[0].X) > 21.9,
+          v.Count == 8 ? "v0=" + v[0] + " v3=" + v[3] : "vertices=" + v.Count);
       });
 
       // === END SUITE BODY ===

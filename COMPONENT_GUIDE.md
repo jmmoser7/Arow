@@ -1,7 +1,9 @@
-# AeroGH Component Authoring Guide (frozen contract)
+# AeroGH Component Authoring Guide
 
-This is the contract every component must build against. The foundation in `Core/` and
-`Goo/` is **frozen** — do not modify it. Build your components on top of it.
+This is the contract every component builds against: the engine-neutral types in `Core/` and
+the typed wires in `Goo/`. `Core/` is not frozen — it grows as engines reveal what the
+neutral vocabulary is missing — but it must stay free of engine-specific concepts, and
+changing it means re-running the golden gate (see [ARCHITECTURE.md](ARCHITECTURE.md)).
 
 ## Golden rules
 1. Every component inherits `AeroGH.Core.AeroComponentBase` (sync) or
@@ -15,26 +17,72 @@ This is the contract every component must build against. The foundation in `Core
 5. Outputs use the normal `RegisterOutputParams(GH_OutputParamManager pManager)`.
 6. Read inputs **by name** with `GetData`/`GetDataList` (indices shift when optional
    inputs are hidden). Never use raw integer indices for inputs.
-7. Consume/emit only the frozen `Core.Model` types and `Goo` wrappers. Resolve engines
-   through `SolverRegistry`, never by referencing a concrete provider.
+7. Consume and emit only `Core.Model` types and `Goo` wrappers. Resolve engines through
+   `SolverRegistry`, never by referencing a concrete provider — and never branch on
+   `SolverEngine` to decide behaviour. If a component needs to know what an engine will not
+   do, ask `provider.Capabilities.Explain(intent)` and surface the notes.
 8. Wrap risky work in try/catch and report via `AeroDiagnostics.Translate(...)`. For
    stubs, call `ReportStub()` in the solve body.
-9. Only touch files inside YOUR assigned folder. Do not edit `.csproj`, `Core/`, `Goo/`,
-   or another workstream's folder. Icons can be `null` for now.
+9. Adding a named input is safe; renaming or removing one breaks saved definitions. New
+   inputs land as `InputTier.Optional` with a default that reproduces the old behaviour.
 
-## Frozen types (in `AeroGH.Core` / `AeroGH.Core.Model`)
-- Engines/enums: `SolverEngine`, `StudyType`, `DomainKind`, `BoundaryKind`,
-  `TurbulenceModel`, `ThermalBoundaryMode`, `FieldKind`, `ComfortCriterion`,
+## Types you build against (in `AeroGH.Core` / `AeroGH.Core.Model`)
+- Enums: `SolverEngine`, `StudyType`, `SteadyStrategy`, `DomainKind`, `BoundaryKind`,
+  `TurbulenceModel`, `ThermalBoundaryMode`, `FieldKind`, `CanonicalField`, `FieldAveraging`,
+  `FidelityTier`, `RegionKind`, `DomainFace`, `DiscretizationStrategy`, `ComfortCriterion`,
   `InputTier`, `ConvergenceVerdict`.
-- Data: `AeroDomain`, `BoundaryCondition`, `MeshSpec` + `RefinementRegion` + `MeshHandle`,
-  `SolverConfig`, `RunConfig`, `CaseHandle`, `FieldResult`, `Residuals`, `AeroSettings`.
-- Abstraction: `ISolverProvider`, `CaseSetup`, `SolverCapabilities`, `IProgressSink`,
-  `ISolveMonitor`, `SolverRegistry`, `AeroDiagnostics` / `AeroError`.
+- Intent: `CaseIntent`, `ResolutionIntent`, `FluidProperties`, `StudyIntent`,
+  `OutputRequest`, `AeroDomain`, `BoundaryCondition`, `RefinementRegion`, `AeroSettings`.
+- Plan and results: `DiscretizationPlan`, `Scaling`, `MeshHandle`, `CaseHandle`,
+  `FieldResult`, `RunTelemetry`, `Residuals`.
+- Wire shapes: `SolverConfig`, `RunConfig`, `MeshSpec`, `CaseSetup`. These are what the
+  canvas passes around; `CaseSetup.ToIntent()` converts to the neutral form that engines
+  consume.
+- Abstraction: `ISolverProvider`, `SolverRegistry`, `EngineCapabilities`,
+  `BoundaryResolver` / `BoundaryLayout`, `IFieldVocabulary`, `IProgressSink`,
+  `ISolveMonitor`, `AeroDiagnostics` / `AeroError`.
 - Goo/params: `GH_AeroDomain`/`Param_AeroDomain`, `GH_BoundaryCondition`/`Param_BoundaryCondition`,
   `GH_MeshHandle`/`Param_MeshHandle`, `GH_SolverConfig`/`Param_SolverConfig`,
   `GH_RunConfig`/`Param_RunConfig`, `GH_CaseHandle`/`Param_CaseHandle`,
   `GH_FieldResult`/`Param_FieldResult`, `GH_AeroSettings`/`Param_AeroSettings`,
   `GH_Residuals`/`Param_Residuals` (all in `AeroGH.Goo`).
+
+## Where a knob belongs
+
+A component input is either something every engine can answer, or something one engine
+understands. The two go to different places.
+
+| The input is… | Where it goes | Example |
+| --- | --- | --- |
+| a property of the physical problem | `CaseIntent` / `SolverConfig` | kinematic viscosity, wind speed, roughness |
+| a statement of how accurate the answer should be | `ResolutionIntent` | cells across the narrowest building |
+| a statement of what question is being asked | `StudyIntent` | steady vs transient, averaging window |
+| a compute budget | `RunConfig` | cores, GPU device, iteration ceiling |
+| one engine's implementation detail | `AeroSettings` under a schema | snappyHexMesh feature angle, OpenCL device index |
+
+When in doubt: if you cannot describe the input without naming a solver, it belongs in
+`AeroSettings`. `SettingsSchema` holds the well-known keys so the writer and whoever
+populates the bag cannot drift apart.
+
+## Saying what an engine will not do
+
+A case that asks for something the chosen engine cannot deliver must say so before it runs.
+The pattern, used by `AutoMeshComponent` and `WindSimulationComponent`:
+
+```csharp
+foreach (var note in provider.Capabilities.Explain(setup.ToIntent()))
+{
+    AddRuntimeMessage(
+        note.Severity == CapabilitySeverity.Warning
+            ? GH_RuntimeMessageLevel.Warning
+            : GH_RuntimeMessageLevel.Remark,
+        note.Message);
+}
+```
+
+This is not decoration. A lattice engine silently ignoring a roughness length or a
+refinement region still produces a full field of plausible numbers, and finding that out
+from the numbers afterwards is much harder than reading it here.
 
 ## Reading a custom-typed input
 Custom params output a `GH_*` goo. To read e.g. a domain:
@@ -109,7 +157,8 @@ public class WindSimulationComponent : AeroAsyncComponentBase
         public override void GetData(IGH_DataAccess da, AeroComponentBase parent) { /* parent.GetData(...) */ }
         public override void DoWork(System.Action<double,string> report, System.Threading.CancellationToken token)
         {
-            var provider = SolverRegistry.Get(SolverEngine.OpenFoam);
+            // The engine comes off the wire, never from a constant here.
+            var provider = SolverRegistry.Get(solverConfig.Engine);
             // provider.WriteCase / Mesh / Solve using a WorkerSolveMonitor(report, token)
         }
         public override void SetData(IGH_DataAccess da) { /* da.SetData(...) */ }

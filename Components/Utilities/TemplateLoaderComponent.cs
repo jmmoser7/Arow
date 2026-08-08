@@ -25,10 +25,13 @@ namespace AeroGH.Components.Utilities
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Study Type"))
+                return;
+
             string studyType = null;
             if (!GetData(da, "Study Type", ref studyType) || string.IsNullOrWhiteSpace(studyType))
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Study Type is required.");
+                ReportUnusableInput("Study Type", "Study Type was empty.");
                 return;
             }
 
@@ -69,7 +72,7 @@ namespace AeroGH.Components.Utilities
             }
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Template");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.TemplateLoader);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

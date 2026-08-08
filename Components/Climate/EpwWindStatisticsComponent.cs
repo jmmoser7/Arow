@@ -35,10 +35,13 @@ namespace AeroGH.Components.Climate
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("EPW Path"))
+                return;
+
             string epwPath = null;
             if (!GetData(da, "EPW Path", ref epwPath) || string.IsNullOrWhiteSpace(epwPath))
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "EPW Path is required.");
+                ReportUnusableInput("EPW Path", "EPW Path was empty.");
                 return;
             }
 
@@ -119,7 +122,7 @@ namespace AeroGH.Components.Climate
         private static bool TryParseDouble(string text, out double value)
             => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("EPWWind");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.EpwWindStatistics);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

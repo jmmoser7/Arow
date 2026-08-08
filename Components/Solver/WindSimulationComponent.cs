@@ -26,22 +26,48 @@ namespace AeroGH.Components.Solver
                             () => new Param_SolverConfig(), InputTier.Optional);
             inputs.AddParam("Run", "Run", "Run configuration.",
                             () => new Param_RunConfig(), InputTier.Optional);
+
+            // The same knobs the Run and Solver Settings components carry, repeated here so
+            // that tuning a solve does not require knowing those components exist. Anything
+            // supplied here wins over the connected configuration.
+            inputs.AddInteger("Iterations", "It",
+                              "Maximum SIMPLE iterations. The run stops earlier if every residual " +
+                              "reaches the convergence criterion, so raising this costs nothing on a " +
+                              "case that converges. Default 1000.",
+                              InputTier.Optional);
+            inputs.AddNumber("Convergence", "Cv",
+                             "Residual level counted as converged, and the level the run stops at. " +
+                             "1e-3 is a quick look, 1e-4 the default, 1e-5 a careful run.",
+                             InputTier.Optional);
+            inputs.AddInteger("Cores", "C",
+                              "CPU cores. Above 1 the case is decomposed and run under MPI, then " +
+                              $"reconstructed. This machine has {Environment.ProcessorCount}. " +
+                              "Falls back to a single core if no MPI launcher is installed.",
+                              InputTier.Optional);
+            inputs.AddText("Scheme", "Sc",
+                           "robust, balanced or accurate. Robust uses upwind differencing and heavy " +
+                           "under-relaxation: it converges on a poor mesh but smears the wake. " +
+                           "Accurate is second order and needs a good mesh.",
+                           InputTier.Optional);
+            inputs.AddText("Turbulence", "Tu",
+                           "kOmegaSST, kEpsilon, realizableKEpsilon or laminar. Empty keeps the " +
+                           "connected solver setting (kOmegaSST by default).",
+                           InputTier.Optional);
             inputs.AddText("Case Name", "Name", "Optional display name for the case.",
                            InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterAeroOutputs(AeroOutputs outputs)
         {
-            pManager.AddParameter(new Param_CaseHandle(), "Case", "Case",
-                                  "Solved case handle.", GH_ParamAccess.item);
-            pManager.AddParameter(new Param_Residuals(), "Residuals", "Res",
-                                  "Convergence residual history.", GH_ParamAccess.item);
-            pManager.AddTextParameter("Status", "S", "Solve status summary.", GH_ParamAccess.item);
+            outputs.AddParam("Case", "Case", "Solved case handle.", () => new Param_CaseHandle());
+            outputs.AddParam("Residuals", "Res", "Convergence residual history.",
+                             () => new Param_Residuals(), InputTier.Optional);
+            outputs.AddText("Status", "S", "Solve status summary.", InputTier.Optional);
         }
 
         protected override AeroWorker CreateWorker() => new WindWorker();
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Wind");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.WindSimulation);
         public override GH_Exposure Exposure => GH_Exposure.primary;
 
@@ -61,10 +87,19 @@ namespace AeroGH.Components.Solver
             {
                 var comp = (WindSimulationComponent)parent;
 
+                var haveMesh = comp.RequireInput("Mesh");
+                var haveBoundaries = comp.RequireInput("Boundaries");
+                if (!haveMesh || !haveBoundaries)
+                {
+                    AbortAwaitingInput();
+                    return;
+                }
+
                 GH_MeshHandle meshGoo = null;
                 if (!comp.GetData(da, "Mesh", ref meshGoo) || meshGoo?.Value == null)
                 {
-                    AddMessage(GH_RuntimeMessageLevel.Error, "Mesh input is required.");
+                    Abort(GH_RuntimeMessageLevel.Error,
+                          "Mesh could not be read. Connect the Mesh output of Auto Mesh.");
                     return;
                 }
 
@@ -72,16 +107,14 @@ namespace AeroGH.Components.Solver
 
                 if (string.IsNullOrWhiteSpace(_meshHandle.CaseDirectory))
                 {
-                    AddMessage(GH_RuntimeMessageLevel.Error, "Mesh handle has no case directory.");
+                    Abort(GH_RuntimeMessageLevel.Error,
+                          "The mesh handle has no case directory, so Auto Mesh did not finish. " +
+                          "Check its Report output.");
                     return;
                 }
 
                 var bcGoos = new List<GH_BoundaryCondition>();
-                if (!comp.GetDataList(da, "Boundaries", bcGoos) || bcGoos.Count == 0)
-                {
-                    AddMessage(GH_RuntimeMessageLevel.Error, "At least one boundary condition is required.");
-                    return;
-                }
+                comp.GetDataList(da, "Boundaries", bcGoos);
 
                 _boundaries.Clear();
                 foreach (var bcGoo in bcGoos)
@@ -92,7 +125,9 @@ namespace AeroGH.Components.Solver
 
                 if (_boundaries.Count == 0)
                 {
-                    AddMessage(GH_RuntimeMessageLevel.Error, "Boundary inputs are empty.");
+                    Abort(GH_RuntimeMessageLevel.Error,
+                          "No usable boundary conditions. Connect at least an inflow component " +
+                          "(Uniform Inflow or ABL Inflow).");
                     return;
                 }
 
@@ -108,7 +143,45 @@ namespace AeroGH.Components.Solver
                 else
                     _run = new RunConfig();
 
+                ApplyDirectOverrides(comp, da);
+
                 _caseName = SolverHelpers.ReadOptionalText(comp, da, "Case Name", null);
+            }
+
+            /// <summary>
+            /// Inputs typed straight onto this component take precedence over the connected
+            /// Run and Solver configurations, so a quick change of iteration count does not
+            /// mean rewiring the definition.
+            /// </summary>
+            private void ApplyDirectOverrides(WindSimulationComponent comp, IGH_DataAccess da)
+            {
+                var iterations = 0;
+                if (comp.GetData(da, "Iterations", ref iterations) && iterations > 0)
+                    _run.MaxIterations = iterations;
+
+                var convergence = 0.0;
+                if (comp.GetData(da, "Convergence", ref convergence) && convergence > 0)
+                    _run.ConvergenceCriterion = convergence;
+
+                var cores = 0;
+                if (comp.GetData(da, "Cores", ref cores) && cores > 0)
+                {
+                    if (cores > Environment.ProcessorCount)
+                    {
+                        AddMessage(GH_RuntimeMessageLevel.Warning,
+                            $"Asked for {cores} cores but this machine has {Environment.ProcessorCount}. " +
+                            "Oversubscribing MPI makes a solve slower, so it will be capped.");
+                    }
+                    _run.Cores = cores;
+                }
+
+                var scheme = SolverHelpers.ReadOptionalText(comp, da, "Scheme", null);
+                if (!string.IsNullOrWhiteSpace(scheme))
+                    _solver.SchemePreset = SolverHelpers.NormalizeSchemePreset(scheme);
+
+                var turbulence = SolverHelpers.ReadOptionalText(comp, da, "Turbulence", null);
+                if (!string.IsNullOrWhiteSpace(turbulence))
+                    _solver.Turbulence = SolverHelpers.ParseTurbulenceModel(turbulence);
             }
 
             public override void DoWork(Action<double, string> report, CancellationToken token)
@@ -140,11 +213,13 @@ namespace AeroGH.Components.Solver
                 {
                     ProjectDirectory = projectDir,
                     Name = name,
-                    Domain = null,
+                    Domain = _meshHandle.Domain,
                     Solver = _solver,
                     Run = _run,
                 };
                 setup.BoundaryConditions.AddRange(_boundaries);
+
+                ReportCapabilityGaps(provider, setup);
 
                 var monitor = new WorkerSolveMonitor(report, token);
 
@@ -169,6 +244,7 @@ namespace AeroGH.Components.Solver
                         _caseHandle.Name = _caseName;
 
                     _status = BuildStatus(_residuals);
+                    StatusMessage = BuildCapsuleMessage(_residuals);
                     report(1.0, "Done");
                 }
                 catch (OperationCanceledException)
@@ -178,7 +254,29 @@ namespace AeroGH.Components.Solver
                 catch (Exception ex)
                 {
                     var err = AeroDiagnostics.Translate(ex, _solver.Engine);
-                    AddMessage(GH_RuntimeMessageLevel.Warning, err.ToString());
+                    AddMessage(GH_RuntimeMessageLevel.Error, err.ToString());
+                    _status = "Solve failed: " + err.Summary;
+                }
+            }
+
+            /// <summary>
+            /// Say what the chosen engine cannot represent about this case before it runs.
+            /// A backend with no aerodynamic roughness, or one that reaches "steady" by
+            /// averaging a transient, still returns confident-looking numbers, so the gap
+            /// has to be stated where the run is launched rather than inferred later.
+            /// </summary>
+            private void ReportCapabilityGaps(ISolverProvider provider, CaseSetup setup)
+            {
+                var capabilities = provider?.Capabilities;
+                if (capabilities == null) return;
+
+                foreach (var note in capabilities.Explain(setup.ToIntent()))
+                {
+                    AddMessage(
+                        note.Severity == CapabilitySeverity.Warning
+                            ? GH_RuntimeMessageLevel.Warning
+                            : GH_RuntimeMessageLevel.Remark,
+                        note.Message);
                 }
             }
 
@@ -197,17 +295,33 @@ namespace AeroGH.Components.Solver
                 return $"Solve finished ({residuals.Verdict}).";
             }
 
+            /// <summary>
+            /// The verdict and the iteration count belong on the capsule. "Done" after a
+            /// four-minute wait says nothing about whether the answer is usable.
+            /// </summary>
+            private static string BuildCapsuleMessage(Residuals residuals)
+            {
+                if (residuals == null)
+                    return "Done";
+
+                var worst = residuals.WorstLatest();
+                return worst.HasValue
+                    ? $"{residuals.Verdict} @ {residuals.Iterations} it, {worst.Value:0.0e0}"
+                    : residuals.Verdict.ToString();
+            }
+
             public override void SetData(IGH_DataAccess da)
             {
                 if (_caseHandle == null)
                     return;
 
-                da.SetData(0, new GH_CaseHandle(_caseHandle));
+                var comp = (WindSimulationComponent)Parent;
+                comp.SetData(da, "Case", new GH_CaseHandle(_caseHandle));
 
                 if (_residuals != null)
-                    da.SetData(1, new GH_Residuals(_residuals));
+                    comp.SetData(da, "Residuals", new GH_Residuals(_residuals));
 
-                da.SetData(2, _status ?? "Done");
+                comp.SetData(da, "Status", _status ?? "Done");
             }
         }
     }

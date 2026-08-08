@@ -30,10 +30,15 @@ namespace AeroGH.Components.Visualization
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            var haveField = RequireInput("Field");
+            var haveSeeds = RequireInput("Seeds");
+            if (!haveField || !haveSeeds)
+                return;
+
             GH_FieldResult fieldGoo = null;
             if (!GetData(da, "Field", ref fieldGoo) || fieldGoo?.Value == null)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Field input is required.");
+                ReportUnusableInput("Field", "Field could not be read. Connect a results component output.");
                 return;
             }
 
@@ -47,7 +52,7 @@ namespace AeroGH.Components.Visualization
             var seeds = new List<Point3d>();
             if (!GetDataList(da, "Seeds", seeds) || seeds.Count == 0)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "At least one seed point is required.");
+                ReportUnusableInput("Seeds", "Seeds contained no valid start points.");
                 return;
             }
 
@@ -85,7 +90,7 @@ namespace AeroGH.Components.Visualization
             da.SetDataList(1, colours);
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Stream");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.Streamlines);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

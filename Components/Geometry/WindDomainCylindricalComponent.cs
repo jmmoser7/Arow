@@ -34,10 +34,13 @@ namespace AeroGH.Components.Geometry
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Geometry"))
+                return;
+
             var geometry = new List<GeometryBase>();
             if (!GeometryHelpers.TryCollectGeometry(da, this, "Geometry", geometry))
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Geometry input is empty or invalid.");
+                ReportUnusableInput("Geometry", "Geometry contained no Breps or Meshes to build a domain around.");
                 return;
             }
 
@@ -94,7 +97,7 @@ namespace AeroGH.Components.Geometry
             da.SetData(2, axis.ToNurbsCurve());
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("WindCyl");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.WindDomainCylindrical);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

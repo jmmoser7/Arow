@@ -27,10 +27,13 @@ namespace AeroGH.Components.Boundary
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Surfaces"))
+                return;
+
             var surfaces = new List<GeometryBase>();
             if (!BoundaryHelpers.TryCollectSurfaces(this, da, "Surfaces", surfaces))
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Surfaces input is empty or invalid.");
+                ReportUnusableInput("Surfaces", "Surfaces contained no usable geometry.");
                 return;
             }
 
@@ -52,7 +55,7 @@ namespace AeroGH.Components.Boundary
             da.SetData(0, new GH_BoundaryCondition(bc));
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Opening");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.OpeningVent);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

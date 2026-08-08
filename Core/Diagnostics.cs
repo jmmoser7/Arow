@@ -16,8 +16,42 @@ namespace AeroGH.Core
         {
             var s = Summary ?? "Unknown error";
             if (Suggestions.Count > 0)
-                s += " -> " + string.Join("; ", Suggestions);
+                s += "\nTry: " + string.Join("; ", Suggestions);
+
+            // The detail is the engine's own words. Without it a failure reads as
+            // "something went wrong" and there is nothing to act on.
+            var detail = CondenseDetail(Detail);
+            if (!string.IsNullOrWhiteSpace(detail))
+                s += "\nEngine said:\n" + detail;
+
             return s;
+        }
+
+        /// <summary>
+        /// Keeps the lines a user can act on (the FOAM error banner and the lines under it)
+        /// and drops the boilerplate header the solver prints on every run.
+        /// </summary>
+        private static string CondenseDetail(string detail, int maxLines = 10)
+        {
+            if (string.IsNullOrWhiteSpace(detail))
+                return string.Empty;
+
+            var lines = detail.Replace("\r\n", "\n").Split('\n')
+                .Select(l => l.TrimEnd())
+                .Where(l => l.Length > 0)
+                .ToList();
+
+            var banner = lines.FindIndex(l =>
+                l.IndexOf("FOAM FATAL", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                l.IndexOf("FOAM Warning", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                l.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0);
+
+            if (banner >= 0)
+                lines = lines.Skip(banner).Take(maxLines).ToList();
+            else if (lines.Count > maxLines)
+                lines = lines.Skip(lines.Count - maxLines).ToList();
+
+            return string.Join("\n", lines.Select(l => "  " + l.Trim()));
         }
     }
 
@@ -84,7 +118,37 @@ namespace AeroGH.Core
             },
             new Rule
             {
-                Pattern = new Regex(@"command not found|is not recognized|no such file or directory.*(foam|wsl|blueCFD)", RegexOptions.IgnoreCase),
+                Pattern = new Regex(@"dimensionSet|expected a \[", RegexOptions.IgnoreCase),
+                Summary = "A field file has malformed dimensions.",
+                Suggestions = new[]
+                {
+                    "OpenFOAM dimensions must use square brackets, e.g. [0 1 -1 0 0 0 0].",
+                    "Re-run the solver component so the case is rewritten.",
+                },
+            },
+            new Rule
+            {
+                Pattern = new Regex(@"cannot find patchfield entry|does not have.*boundaryfield|unable to find .*patch|patch fields.*(missing|not defined)", RegexOptions.IgnoreCase),
+                Summary = "A 0/ field is missing an entry for a mesh patch.",
+                Suggestions = new[]
+                {
+                    "Every patch in constant/polyMesh/boundary needs a boundaryField entry.",
+                    "Re-run Auto Mesh and the solver together so the mesh and fields match.",
+                },
+            },
+            new Rule
+            {
+                Pattern = new Regex(@"keyword \w+ is undefined|undefined keyword|unknown \w*(model|type)\b", RegexOptions.IgnoreCase),
+                Summary = "OpenFOAM rejected an entry in a case dictionary.",
+                Suggestions = new[]
+                {
+                    "This usually means the case was written for a different OpenFOAM version.",
+                    "Check the engine version reported by Install Engines.",
+                },
+            },
+            new Rule
+            {
+                Pattern = new Regex(@"command not found|is not recognized as an internal|not recognized as the name", RegexOptions.IgnoreCase),
                 Summary = "The CFD engine was not found.",
                 Suggestions = new[] { "Run the Install Engines component, or verify your WSL/blueCFD-Core installation." },
             },
@@ -93,6 +157,18 @@ namespace AeroGH.Core
                 Pattern = new Regex(@"mpi|dll.*mismatch|libmpi", RegexOptions.IgnoreCase),
                 Summary = "Parallel (MPI) run failed.",
                 Suggestions = new[] { "Set cores to 1 to run serially, or reinstall the matching MPI runtime." },
+            },
+            new Rule
+            {
+                Pattern = new Regex(@"FOAM FATAL IO ERROR", RegexOptions.IgnoreCase),
+                Summary = "OpenFOAM could not read a case dictionary.",
+                Suggestions = new[] { "Check the file and line reported below." },
+            },
+            new Rule
+            {
+                Pattern = new Regex(@"FOAM FATAL ERROR", RegexOptions.IgnoreCase),
+                Summary = "OpenFOAM stopped with a fatal error.",
+                Suggestions = new[] { "Check the message below for the failing step." },
             },
         };
 
@@ -110,9 +186,18 @@ namespace AeroGH.Core
                 }
             }
 
+            // No rule matched. Lead with the first line of what actually happened rather
+            // than a generic banner; AeroGH's own exceptions already say something useful.
+            var firstLine = text
+                .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .FirstOrDefault(l => !string.IsNullOrWhiteSpace(l))
+                ?.Trim();
+
             return new AeroError
             {
-                Summary = $"The {engine} engine reported an error.",
+                Summary = string.IsNullOrWhiteSpace(firstLine)
+                    ? $"The {engine} engine reported an error."
+                    : firstLine,
                 Detail = Tail(text),
             };
         }
@@ -123,9 +208,15 @@ namespace AeroGH.Core
             if (ex == null)
                 return new AeroError { Summary = "Unknown error." };
 
-            var byText = Translate(ex.Message, engine);
-            byText.Detail = ex.ToString();
-            return byText;
+            var text = ex.Message ?? string.Empty;
+            for (var inner = ex.InnerException; inner != null; inner = inner.InnerException)
+                text += "\n" + inner.Message;
+
+            // Deliberately the message, not ex.ToString(): a managed stack trace tells the
+            // user nothing, while the engine log carried in the message tells them everything.
+            var err = Translate(text, engine);
+            err.Detail = text;
+            return err;
         }
 
         private static string Tail(string text, int maxLines = 12)

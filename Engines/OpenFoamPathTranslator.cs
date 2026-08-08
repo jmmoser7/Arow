@@ -124,5 +124,23 @@ namespace AeroGH.Engines
         public string OpenFoamBashrc { get; set; }
         public string BlueCfdRoot { get; set; }
         public string BlueCfdBat { get; set; }
+        /// <summary>Detected OpenFOAM major version (e.g. 12), or 0 if unknown.</summary>
+        public int OpenFoamMajorVersion { get; set; }
+        /// <summary>When true, run via cmd.exe + setvars_OF*.bat (blueCFD-Core 2024+).</summary>
+        public bool PreferSetvarsCmd { get; set; }
+
+        /// <summary>
+        /// Absolute path to mpirun for the blueCFD track, where setvars does not put MS-MPI
+        /// on PATH. Null when no MPI launcher was found, which forces serial solves.
+        /// </summary>
+        public string MpiRunPath { get; set; }
+
+        /// <summary>
+        /// Directory holding the MPI build of libPstream. blueCFD-Core 2024 ships it as
+        /// <c>MS-MPI-10.1.2</c> but its setvars script puts <c>MS-MPI-10.1</c> on PATH, so the
+        /// dummy (serial-only) build wins and any parallel run aborts. Prepending the real
+        /// directory is what makes MPI usable.
+        /// </summary>
+        public string MpiLibDirectory { get; set; }
     }
 }

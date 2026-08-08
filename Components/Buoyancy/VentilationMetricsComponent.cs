@@ -28,7 +28,7 @@ namespace AeroGH.Components.Buoyancy
 
         protected override void AeroSolveInstance(IGH_DataAccess da) => ReportStub();
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("VentMetrics");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.VentilationMetrics);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

@@ -53,7 +53,10 @@ namespace AeroGH.Core
                 p.NickName = nick;
                 p.Description = desc;
                 p.Access = access;
-                p.Optional = tier == InputTier.Optional;
+                // Every input is Optional to Grasshopper so that an unwired component stays
+                // grey instead of turning red. A half-built definition is not a mistake.
+                // AeroComponentBase decides what is genuinely missing at solve time.
+                p.Optional = true;
                 return p;
             };
             Defs.Add(def);

@@ -53,4 +53,43 @@ namespace AeroGH.Core.Model
 
         public override string ToString() => $"AeroSettings({Schema}, {Values.Count} values)";
     }
+
+    /// <summary>
+    /// Well-known schema and key names for the settings bag. Engine-only knobs travel here
+    /// rather than in the neutral contract, so naming them in one place keeps the writer and
+    /// whoever populates the bag from drifting apart.
+    /// </summary>
+    public static class SettingsSchema
+    {
+        /// <summary>snappyHexMesh knobs that have no meaning on a uniform lattice.</summary>
+        public const string OpenFoamSnappy = "openfoam.snappy";
+
+        /// <summary>int: snappyHexMesh surface refinement level.</summary>
+        public const string SurfaceRefinementLevel = "surfaceRefinementLevel";
+
+        /// <summary>int: prism layers grown on walls.</summary>
+        public const string LayerCount = "layerCount";
+
+        /// <summary>double[]: near-wall expansion ratios.</summary>
+        public const string GradingRatios = "gradingRatios";
+
+        /// <summary>Lattice-Boltzmann knobs that have no meaning on a body-fitted mesh.</summary>
+        public const string FluidX3d = "fluidx3d";
+
+        /// <summary>
+        /// double: device memory the lattice may occupy, in GB. A uniform grid has to
+        /// resolve the whole domain at its finest size, so this is the dial that decides
+        /// how fine it is allowed to get.
+        /// </summary>
+        public const string MemoryBudgetGb = "memoryBudgetGb";
+
+        /// <summary>
+        /// double: reference speed in lattice units. Lower is more stable and more accurate
+        /// but needs proportionally more time steps for the same physical duration.
+        /// </summary>
+        public const string TargetLatticeVelocity = "targetLatticeVelocity";
+
+        /// <summary>int: OpenCL device to run on, when the machine has more than one.</summary>
+        public const string DeviceIndex = "deviceIndex";
+    }
 }

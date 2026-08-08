@@ -12,101 +12,6 @@ using Rhino.Geometry;
 
 namespace AeroGH.Engines.OpenFoam
 {
-    internal static class OpenFoamMeshExporter
-    {
-        public static void ExportGeometryStl(MeshSpec spec, string stlPath)
-        {
-            var combined = new Mesh();
-            foreach (var geo in spec.Geometry ?? Enumerable.Empty<GeometryBase>())
-            {
-                if (geo == null) continue;
-                var meshes = MeshFromGeometry(geo);
-                foreach (var m in meshes)
-                {
-                    if (m == null || !m.IsValid) continue;
-                    combined.Append(m);
-                }
-            }
-
-            if (!combined.IsValid || combined.Faces.Count == 0)
-                throw new InvalidOperationException("MeshSpec.Geometry did not yield a valid triangulated surface for STL export.");
-
-            combined.Normals.ComputeNormals();
-            combined.FaceNormals.ComputeFaceNormals();
-            combined.UnifyNormals();
-
-            WriteAsciiStl(stlPath, combined);
-        }
-
-        private static IEnumerable<Mesh> MeshFromGeometry(GeometryBase geo)
-        {
-            if (geo is Mesh mesh)
-            {
-                yield return mesh.DuplicateMesh();
-                yield break;
-            }
-
-            if (geo is Brep brep)
-            {
-                var mp = MeshingParameters.Default;
-                mp.SimplePlanes = true;
-                var meshes = Mesh.CreateFromBrep(brep, mp);
-                if (meshes != null)
-                {
-                    foreach (var m in meshes)
-                        yield return m;
-                }
-                yield break;
-            }
-
-            if (geo is Extrusion ext && ext.ToBrep() is Brep extBrep)
-            {
-                foreach (var m in MeshFromGeometry(extBrep))
-                    yield return m;
-            }
-        }
-
-        private static void WriteAsciiStl(string path, Mesh mesh)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
-            var sb = new StringBuilder();
-            sb.AppendLine("solid geometry");
-            for (var i = 0; i < mesh.Faces.Count; i++)
-            {
-                var face = mesh.Faces[i];
-                Point3d a, b, c;
-                if (face.IsTriangle)
-                {
-                    a = mesh.Vertices[face.A];
-                    b = mesh.Vertices[face.B];
-                    c = mesh.Vertices[face.C];
-                }
-                else
-                {
-                    mesh.Faces.ConvertQuadsToTriangles();
-                    face = mesh.Faces[i];
-                    a = mesh.Vertices[face.A];
-                    b = mesh.Vertices[face.B];
-                    c = mesh.Vertices[face.C];
-                }
-
-                var n = Vector3d.CrossProduct(b - a, c - a);
-                n.Unitize();
-                sb.AppendLine($"  facet normal {Fmt(n.X)} {Fmt(n.Y)} {Fmt(n.Z)}");
-                sb.AppendLine("    outer loop");
-                sb.AppendLine($"      vertex {Fmt(a.X)} {Fmt(a.Y)} {Fmt(a.Z)}");
-                sb.AppendLine($"      vertex {Fmt(b.X)} {Fmt(b.Y)} {Fmt(b.Z)}");
-                sb.AppendLine($"      vertex {Fmt(c.X)} {Fmt(c.Y)} {Fmt(c.Z)}");
-                sb.AppendLine("    endloop");
-                sb.AppendLine("  endfacet");
-            }
-            sb.AppendLine("endsolid geometry");
-            File.WriteAllText(path, sb.ToString(), Encoding.ASCII);
-        }
-
-        private static string Fmt(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
-    }
-
     internal static class OpenFoamFieldReader
     {
         private static readonly Regex ResidualLine = new Regex(
@@ -132,19 +37,32 @@ namespace AeroGH.Engines.OpenFoam
             if (!worst.HasValue)
                 return ConvergenceVerdict.Unknown;
 
+            if (double.IsNaN(worst.Value) || double.IsInfinity(worst.Value))
+                return ConvergenceVerdict.Diverged;
+
             if (worst.Value <= criterion)
                 return ConvergenceVerdict.Converged;
 
-            if (double.IsNaN(worst.Value) || double.IsInfinity(worst.Value) || worst.Value > criterion * 1e3)
-                return ConvergenceVerdict.Diverged;
+            // Diverged means the residuals grew, not merely that they are still large.
+            // A run that is simply short of the criterion is "converging", and calling it
+            // diverged sends the user hunting for a modelling fault that is not there.
+            foreach (var series in residuals.Series.Values)
+            {
+                if (series.Count < 10) continue;
+                var best = series.Min();
+                if (best > 0 && series[series.Count - 1] > best * 100.0)
+                    return ConvergenceVerdict.Diverged;
+            }
 
+            // Stalled: the tail stopped moving relative to its own magnitude.
             var stalled = true;
             foreach (var series in residuals.Series.Values)
             {
-                if (series.Count < 5) { stalled = false; break; }
-                var tail = series.Skip(series.Count - 5).ToList();
-                var range = tail.Max() - tail.Min();
-                if (range > criterion * 0.1) { stalled = false; break; }
+                if (series.Count < 20) { stalled = false; break; }
+                var tail = series.Skip(series.Count - 20).ToList();
+                var max = tail.Max();
+                if (max <= 0) continue;
+                if ((max - tail.Min()) / max > 0.05) { stalled = false; break; }
             }
 
             return stalled ? ConvergenceVerdict.Stalled : ConvergenceVerdict.Converging;
@@ -193,8 +111,16 @@ namespace AeroGH.Engines.OpenFoam
             if (samplePoints != null && samplePoints.Count > 0)
                 return SampleAtPoints(caseDir, timeDir, field, t, samplePoints, runner, cancellation);
 
-            return ReadInternalField(fieldPath, field, t, handle);
+            var internalResult = ReadInternalField(fieldPath, field, t, handle);
+            AttachCellCentres(caseDir, timeDir, internalResult, runner, cancellation);
+            return internalResult;
         }
+
+        /// <summary>The OpenFOAM post-processing utility; renamed in OpenFOAM 11.</summary>
+        private static string PostProcessUtility(OpenFoamRunner runner)
+            => OpenFoamDictionaryWriter.UsesSolverModules(runner?.Runtime?.OpenFoamMajorVersion ?? 0)
+                ? "foamPostProcess"
+                : "postProcess";
 
         public static void PopulateCaseTimes(CaseHandle handle)
         {
@@ -237,62 +163,336 @@ namespace AeroGH.Engines.OpenFoam
             OpenFoamRunner runner,
             CancellationToken cancellation)
         {
-            WriteSampleDict(caseDir, samplePoints);
-            var result = runner.Run(caseDir, "postProcess -func sample -latestTime", NullProgressSink.Instance, cancellation, "postProcess sample");
-            result.ThrowIfFailed("postProcess sample");
-
-            var sampleDir = Path.Combine(timeDir, "sample");
-            var rawPath = Directory.Exists(sampleDir)
-                ? Directory.GetFiles(sampleDir, field, SearchOption.AllDirectories).FirstOrDefault()
-                : null;
-
-            if (rawPath != null && TryParseSampleFile(rawPath, field, time, out var sampled))
-                return sampled;
-
-            // Fallback: nearest cell centre from internal field
             var fieldPath = Path.Combine(timeDir, field);
-            var internalResult = ReadInternalField(fieldPath, field, time, null);
-            return NearestSample(internalResult, samplePoints, field, time);
-        }
+            var isVector = IsVectorField(fieldPath);
+            var utility = PostProcessUtility(runner);
 
-        private static FieldResult NearestSample(FieldResult source, IReadOnlyList<Point3d> points, string field, double time)
-        {
-            var result = new FieldResult
+            WriteSampleDict(caseDir, samplePoints, field);
+
+            var result = runner.Run(caseDir, $"{utility} -func sample -time {FormatTime(time)}",
+                                    NullProgressSink.Instance, cancellation, utility + " sample");
+            if (result.Cancelled)
+                cancellation.ThrowIfCancellationRequested();
+
+            // The set writer puts results under postProcessing/<function>/<time>/<set>.xy.
+            // It silently drops points it cannot interpolate — typically ones sitting exactly
+            // on a domain face or inside a building — so the rows that come back are matched
+            // to the requested points by coordinate rather than by position in the file.
+            var rawPath = FindSampleOutput(caseDir, time);
+            TryParseSampleFile(rawPath, field, time, isVector, out var sampled);
+
+            var final = new FieldResult
             {
                 FieldName = field,
                 Time = time,
-                IsVector = source.IsVector,
-                Kind = InferKind(field),
+                IsVector = isVector,
+                Canonical = InferKind(field),
             };
 
-            for (var i = 0; i < points.Count; i++)
+            var missing = MatchSampledPoints(sampled, samplePoints, final);
+            if (missing.Count == 0)
             {
-                var p = points[i];
-                result.Points.Add(p);
-                var idx = NearestIndex(source.Points, p);
-                if (source.IsVector && idx < source.Vectors.Count)
-                    result.Vectors.Add(source.Vectors[idx]);
-                else if (!source.IsVector && idx < source.Scalars.Count)
-                    result.Scalars.Add(source.Scalars[idx]);
+                final.Bounds = new BoundingBox(final.Points);
+                return final;
             }
 
-            return result;
+            // Only the leftovers need the nearest-cell path, and that path needs real
+            // coordinates: without them every point would resolve to the same cell and the
+            // component would report one value repeated, which reads as a plausible result.
+            var internalResult = ReadInternalField(fieldPath, field, time, null);
+            if (!AttachCellCentres(caseDir, timeDir, internalResult, runner, cancellation))
+            {
+                throw new InvalidOperationException(
+                    $"Could not sample '{field}' at the supplied points. " +
+                    $"{utility} did not write a sample set and cell centres are unavailable.\n" +
+                    (result.CombinedLog ?? string.Empty));
+            }
+
+            FillFromNearestCells(internalResult, samplePoints, missing, final);
+            final.Bounds = new BoundingBox(final.Points);
+
+            var b = internalResult.Bounds;
+            final.Warnings.Add(
+                $"{missing.Count} of {samplePoints.Count} points could not be interpolated and were " +
+                "given the value of the nearest cell centre. Points exactly on a domain face or " +
+                "inside a building are the usual cause." +
+                (b.IsValid
+                    ? $" Cell centres span ({b.Min.X:0.##},{b.Min.Y:0.##},{b.Min.Z:0.##}) to " +
+                      $"({b.Max.X:0.##},{b.Max.Y:0.##},{b.Max.Z:0.##})."
+                    : string.Empty));
+
+            return final;
         }
 
-        private static int NearestIndex(IReadOnlyList<Point3d> points, Point3d target)
+        /// <summary>
+        /// Copy interpolated values onto the requested points, in the requested order, and
+        /// return the indices that the sampler did not cover.
+        /// </summary>
+        private static List<int> MatchSampledPoints(
+            FieldResult sampled, IReadOnlyList<Point3d> requested, FieldResult target)
         {
-            var best = 0;
-            var bestDist = double.MaxValue;
-            for (var i = 0; i < points.Count; i++)
+            var missing = new List<int>();
+            var grid = sampled != null && sampled.Points.Count > 0 ? new PointGrid(sampled.Points) : null;
+
+            // The sampler echoes the coordinates it was given, so anything beyond a hair's
+            // breadth is a different point.
+            const double tolerance = 1e-6;
+
+            for (var i = 0; i < requested.Count; i++)
             {
-                var d = points[i].DistanceToSquared(target);
-                if (d < bestDist)
+                var p = requested[i];
+                target.Points.Add(p);
+
+                var hit = grid?.Nearest(p, tolerance) ?? -1;
+                if (hit < 0)
                 {
-                    bestDist = d;
-                    best = i;
+                    missing.Add(i);
+                    if (target.IsVector) target.Vectors.Add(Vector3d.Unset);
+                    else target.Scalars.Add(double.NaN);
+                    continue;
+                }
+
+                if (target.IsVector) target.Vectors.Add(sampled.Vectors[hit]);
+                else target.Scalars.Add(sampled.Scalars[hit]);
+            }
+
+            return missing;
+        }
+
+        private static void FillFromNearestCells(
+            FieldResult cells, IReadOnlyList<Point3d> requested, List<int> missing, FieldResult target)
+        {
+            if (cells.Points.Count == 0)
+                return;
+
+            var grid = new PointGrid(cells.Points);
+            foreach (var i in missing)
+            {
+                var idx = grid.Nearest(requested[i]);
+                if (idx < 0) continue;
+
+                if (target.IsVector && idx < cells.Vectors.Count)
+                    target.Vectors[i] = cells.Vectors[idx];
+                else if (!target.IsVector && idx < cells.Scalars.Count)
+                    target.Scalars[i] = cells.Scalars[idx];
+            }
+        }
+
+        private static bool IsVectorField(string fieldPath)
+        {
+            try
+            {
+                return File.Exists(fieldPath)
+                    && File.ReadAllText(fieldPath).IndexOf("volVectorField", StringComparison.Ordinal) >= 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string FindSampleOutput(string caseDir, double time)
+        {
+            var root = Path.Combine(caseDir, "postProcessing", "sample");
+            if (!Directory.Exists(root))
+                return null;
+
+            var exact = Path.Combine(root, FormatTime(time));
+            var dir = Directory.Exists(exact)
+                ? exact
+                : Directory.GetDirectories(root)
+                    .OrderByDescending(d => Directory.GetLastWriteTimeUtc(d))
+                    .FirstOrDefault();
+
+            return dir == null ? null : Directory.GetFiles(dir, "probes*").FirstOrDefault();
+        }
+
+        /// <summary>
+        /// Fill <paramref name="result"/>.Points with the mesh cell centres, asking
+        /// OpenFOAM to write them if they are not on disk yet. Internal fields carry only
+        /// values, so without this every cell sits at the origin.
+        /// </summary>
+        private static bool AttachCellCentres(
+            string caseDir,
+            string timeDir,
+            FieldResult result,
+            OpenFoamRunner runner,
+            CancellationToken cancellation)
+        {
+            var count = result.IsVector ? result.Vectors.Count : result.Scalars.Count;
+            if (count == 0)
+                return false;
+
+            var centres = LoadCellCentres(caseDir, timeDir, runner, cancellation);
+            if (centres == null || centres.Count != count)
+                return false;
+
+            result.Points.Clear();
+            result.Points.AddRange(centres);
+            result.Bounds = new BoundingBox(result.Points);
+            return true;
+        }
+
+        // Cell centres are the same for every field and every probe of a given mesh, and
+        // parsing them costs a multi-megabyte file read. Keyed on the file's write time so a
+        // re-mesh invalidates the entry.
+        private static readonly object CentreCacheLock = new object();
+        private static string _centreCacheKey;
+        private static List<Point3d> _centreCache;
+
+        private static List<Point3d> LoadCellCentres(
+            string caseDir,
+            string timeDir,
+            OpenFoamRunner runner,
+            CancellationToken cancellation)
+        {
+            var path = Path.Combine(timeDir, "C");
+            if (!File.Exists(path) && runner != null)
+            {
+                var timeName = Path.GetFileName(timeDir);
+                runner.Run(caseDir,
+                           $"{PostProcessUtility(runner)} -func writeCellCentres -time {timeName}",
+                           NullProgressSink.Instance, cancellation, "writeCellCentres");
+            }
+
+            if (!File.Exists(path))
+                return null;
+
+            var key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks;
+            lock (CentreCacheLock)
+            {
+                if (_centreCacheKey == key && _centreCache != null)
+                    return _centreCache;
+            }
+
+            if (!TryParseNonUniformList(File.ReadAllText(path), true, out _, out _, out var vectors))
+                return null;
+
+            var centres = new List<Point3d>(vectors.Count);
+            foreach (var v in vectors)
+                centres.Add(new Point3d(v.X, v.Y, v.Z));
+
+            lock (CentreCacheLock)
+            {
+                _centreCacheKey = key;
+                _centreCache = centres;
+            }
+
+            return centres;
+        }
+
+        /// <summary>
+        /// A uniform voxel index over a point cloud. Scanning every cell centre for every
+        /// probe is quadratic — a few hundred probes against a few hundred thousand cells is
+        /// tens of millions of distance tests — and the cells are evenly spread, which is
+        /// exactly the case a grid handles better than a tree.
+        /// </summary>
+        private sealed class PointGrid
+        {
+            private readonly IReadOnlyList<Point3d> _points;
+            private readonly Dictionary<long, List<int>> _cells = new Dictionary<long, List<int>>();
+            private readonly BoundingBox _bounds;
+            private readonly double _cell;
+
+            public PointGrid(IReadOnlyList<Point3d> points)
+            {
+                _points = points;
+                _bounds = new BoundingBox(points);
+
+                // Aim for roughly one point per voxel.
+                var span = _bounds.Diagonal;
+                var volume = Math.Max(span.X, 1e-9) * Math.Max(span.Y, 1e-9) * Math.Max(span.Z, 1e-9);
+                _cell = Math.Max(Math.Pow(volume / Math.Max(points.Count, 1), 1.0 / 3.0), 1e-9);
+
+                for (var i = 0; i < points.Count; i++)
+                {
+                    var key = Key(points[i]);
+                    if (!_cells.TryGetValue(key, out var bucket))
+                        _cells[key] = bucket = new List<int>(4);
+                    bucket.Add(i);
                 }
             }
-            return best;
+
+            public BoundingBox Bounds => _bounds;
+
+            /// <summary>
+            /// Index of the closest point, or -1 when nothing lies within
+            /// <paramref name="maxDistance"/>. Rings of voxels are searched outward, so the
+            /// cost is proportional to the local density rather than the cloud size.
+            /// </summary>
+            public int Nearest(Point3d target, double maxDistance = double.MaxValue)
+            {
+                var maxRings = maxDistance == double.MaxValue
+                    ? MaxRings(target)
+                    : (int)Math.Ceiling(maxDistance / _cell) + 1;
+
+                var best = -1;
+                var bestDist = maxDistance * maxDistance;
+
+                for (var ring = 0; ring <= maxRings; ring++)
+                {
+                    var found = SearchRing(target, ring, ref best, ref bestDist);
+
+                    // One more ring after the first hit: a closer point can sit just over the
+                    // voxel boundary.
+                    if (found && ring > 0)
+                        break;
+                    if (best >= 0 && ring > 0)
+                        break;
+                }
+
+                return best;
+            }
+
+            private bool SearchRing(Point3d target, int ring, ref int best, ref double bestDist)
+            {
+                var (cx, cy, cz) = Coords(target);
+                var found = false;
+
+                for (var dx = -ring; dx <= ring; dx++)
+                for (var dy = -ring; dy <= ring; dy++)
+                for (var dz = -ring; dz <= ring; dz++)
+                {
+                    // Only the shell of the cube; the interior was covered by earlier rings.
+                    if (ring > 0 && Math.Abs(dx) != ring && Math.Abs(dy) != ring && Math.Abs(dz) != ring)
+                        continue;
+
+                    if (!_cells.TryGetValue(Key(cx + dx, cy + dy, cz + dz), out var bucket))
+                        continue;
+
+                    foreach (var i in bucket)
+                    {
+                        var d = _points[i].DistanceToSquared(target);
+                        if (d >= bestDist) continue;
+                        bestDist = d;
+                        best = i;
+                        found = true;
+                    }
+                }
+
+                return found;
+            }
+
+            private int MaxRings(Point3d target)
+            {
+                var span = Math.Max(_bounds.Diagonal.Length, _cell);
+                var away = _bounds.Contains(target) ? 0.0 : target.DistanceTo(_bounds.ClosestPoint(target));
+                return (int)Math.Ceiling((span + away) / _cell) + 1;
+            }
+
+            private (int x, int y, int z) Coords(Point3d p) => (
+                (int)Math.Floor((p.X - _bounds.Min.X) / _cell),
+                (int)Math.Floor((p.Y - _bounds.Min.Y) / _cell),
+                (int)Math.Floor((p.Z - _bounds.Min.Z) / _cell));
+
+            private long Key(Point3d p)
+            {
+                var (x, y, z) = Coords(p);
+                return Key(x, y, z);
+            }
+
+            private static long Key(int x, int y, int z)
+                => ((long)(x & 0x1FFFFF) << 42) | ((long)(y & 0x1FFFFF) << 21) | (uint)(z & 0x1FFFFF);
         }
 
         private static FieldResult ReadInternalField(string fieldPath, string field, double time, CaseHandle source)
@@ -304,7 +504,7 @@ namespace AeroGH.Engines.OpenFoam
                 FieldName = field,
                 Time = time,
                 IsVector = isVector,
-                Kind = InferKind(field),
+                Canonical = InferKind(field),
                 Source = source,
             };
 
@@ -344,42 +544,92 @@ namespace AeroGH.Engines.OpenFoam
             if (!m.Success)
                 return false;
 
-            var count = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
             var start = m.Index + m.Length;
-            var end = text.IndexOf(");", start, StringComparison.Ordinal);
+            var end = FindListEnd(text, start);
             if (end < 0) return false;
 
-            var body = text.Substring(start, end - start);
+            var expected = int.TryParse(m.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)
+                ? n : 0;
+
+            // Hand-rolled scan rather than Regex.Matches. A cell-centre file for a modest
+            // urban mesh holds hundreds of thousands of vectors, and materialising a Match
+            // object per entry dominated the cost of reading results.
+            var numbers = ScanDoubles(text, start, end, expected * (isVector ? 3 : 1));
+
             if (isVector)
             {
-                var vm = Regex.Matches(body, @"\(([-0-9.eE+\s]+)\)");
-                foreach (Match match in vm)
-                {
-                    var parts = match.Groups[1].Value.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length >= 3 &&
-                        double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) &&
-                        double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y) &&
-                        double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var z))
-                    {
-                        vectors.Add(new Vector3d(x, y, z));
-                        points.Add(Point3d.Origin);
-                    }
-                }
+                for (var i = 0; i + 2 < numbers.Count; i += 3)
+                    vectors.Add(new Vector3d(numbers[i], numbers[i + 1], numbers[i + 2]));
             }
             else
             {
-                var sm = Regex.Matches(body, @"([-0-9.eE+]+)");
-                foreach (Match match in sm)
-                {
-                    if (double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var val))
-                    {
-                        scalars.Add(val);
-                        points.Add(Point3d.Origin);
-                    }
-                }
+                scalars.AddRange(numbers);
             }
 
             return isVector ? vectors.Count > 0 : scalars.Count > 0;
+        }
+
+        /// <summary>
+        /// Every floating-point token between <paramref name="start"/> and
+        /// <paramref name="end"/>. Parentheses and whitespace are separators, so this reads
+        /// both scalar lists and vector lists.
+        /// </summary>
+        private static List<double> ScanDoubles(string text, int start, int end, int capacityHint)
+        {
+            var values = new List<double>(Math.Max(capacityHint, 16));
+            var i = start;
+
+            while (i < end)
+            {
+                var c = text[i];
+                var startsNumber = char.IsDigit(c) || c == '-' || c == '+' || c == '.';
+                if (!startsNumber)
+                {
+                    i++;
+                    continue;
+                }
+
+                var j = i + 1;
+                while (j < end)
+                {
+                    var d = text[j];
+                    if (char.IsDigit(d) || d == '.' || d == 'e' || d == 'E')
+                    {
+                        j++;
+                    }
+                    else if ((d == '-' || d == '+') && (text[j - 1] == 'e' || text[j - 1] == 'E'))
+                    {
+                        j++;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+
+                if (double.TryParse(text.Substring(i, j - i), NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
+                    values.Add(v);
+
+                i = j;
+            }
+
+            return values;
+        }
+
+        /// <summary>
+        /// Index of the parenthesis closing the list that opened just before
+        /// <paramref name="start"/>. OpenFOAM puts the terminating <c>;</c> on its own
+        /// line, so matching on ");" misses it.
+        /// </summary>
+        private static int FindListEnd(string text, int start)
+        {
+            var depth = 1;
+            for (var i = start; i < text.Length; i++)
+            {
+                if (text[i] == '(') depth++;
+                else if (text[i] == ')' && --depth == 0) return i;
+            }
+            return -1;
         }
 
         private static bool TryParseUniform(string text, bool isVector, out double scalar, out Vector3d vector)
@@ -406,41 +656,44 @@ namespace AeroGH.Engines.OpenFoam
             return true;
         }
 
-        private static bool TryParseSampleFile(string path, string field, double time, out FieldResult result)
+        /// <summary>
+        /// Parse a raw set file: an optional <c>#</c> header row, then one row per point
+        /// holding x, y, z followed by the sampled components.
+        /// </summary>
+        private static bool TryParseSampleFile(string path, string field, double time, bool isVector, out FieldResult result)
         {
             result = null;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                return false;
+
             try
             {
-                var lines = File.ReadAllLines(path);
-                var isVector = field.Equals("U", StringComparison.OrdinalIgnoreCase);
-                var fr = new FieldResult { FieldName = field, Time = time, IsVector = isVector, Kind = InferKind(field) };
+                var fr = new FieldResult { FieldName = field, Time = time, IsVector = isVector, Canonical = InferKind(field) };
 
-                foreach (var line in lines.Skip(1))
+                foreach (var line in File.ReadAllLines(path))
                 {
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    var parts = line.Split(new[] { '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length < 4) continue;
+                    if (string.IsNullOrWhiteSpace(line) || line.TrimStart().StartsWith("#"))
+                        continue;
 
-                    if (double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) &&
-                        double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y) &&
-                        double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var z))
-                    {
-                        fr.Points.Add(new Point3d(x, y, z));
-                        if (isVector && parts.Length >= 6)
-                        {
-                            fr.Vectors.Add(new Vector3d(
-                                double.Parse(parts[3], CultureInfo.InvariantCulture),
-                                double.Parse(parts[4], CultureInfo.InvariantCulture),
-                                double.Parse(parts[5], CultureInfo.InvariantCulture)));
-                        }
-                        else if (parts.Length >= 4)
-                        {
-                            fr.Scalars.Add(double.Parse(parts[3], CultureInfo.InvariantCulture));
-                        }
-                    }
+                    var parts = line.Split(new[] { '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                    var needed = isVector ? 6 : 4;
+                    if (parts.Length < needed) continue;
+
+                    var values = new double[needed];
+                    var ok = true;
+                    for (var i = 0; i < needed && ok; i++)
+                        ok = double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out values[i]);
+                    if (!ok) continue;
+
+                    fr.Points.Add(new Point3d(values[0], values[1], values[2]));
+                    if (isVector)
+                        fr.Vectors.Add(new Vector3d(values[3], values[4], values[5]));
+                    else
+                        fr.Scalars.Add(values[3]);
                 }
 
                 if (fr.Count == 0) return false;
+                fr.Bounds = new BoundingBox(fr.Points);
                 result = fr;
                 return true;
             }
@@ -450,7 +703,13 @@ namespace AeroGH.Engines.OpenFoam
             }
         }
 
-        private static void WriteSampleDict(string caseDir, IReadOnlyList<Point3d> points)
+        /// <summary>
+        /// Write the <c>sample</c> function object. The file must be named after the
+        /// function (<c>system/sample</c>) for <c>-func sample</c> to find it, the set
+        /// type is <c>points</c> (<c>cloud</c> was removed in OpenFOAM 12), and
+        /// <c>ordered yes</c> keeps the output rows in the order they were supplied.
+        /// </summary>
+        private static void WriteSampleDict(string caseDir, IReadOnlyList<Point3d> points, string field)
         {
             var sb = new StringBuilder();
             sb.AppendLine("FoamFile");
@@ -458,20 +717,20 @@ namespace AeroGH.Engines.OpenFoam
             sb.AppendLine("    version     2.0;");
             sb.AppendLine("    format      ascii;");
             sb.AppendLine("    class       dictionary;");
-            sb.AppendLine("    object      sampleDict;");
+            sb.AppendLine("    object      sample;");
             sb.AppendLine("}");
             sb.AppendLine();
             sb.AppendLine("type            sets;");
             sb.AppendLine("libs            (\"libsampling.so\");");
-            sb.AppendLine("writeControl    writeTime;");
             sb.AppendLine("setFormat       raw;");
             sb.AppendLine("interpolationScheme cellPoint;");
-            sb.AppendLine("fields          (U p k omega T);");
+            sb.AppendLine($"fields          ({field});");
             sb.AppendLine("sets");
             sb.AppendLine("(");
             sb.AppendLine("    probes");
             sb.AppendLine("    {");
-            sb.AppendLine("        type    cloud;");
+            sb.AppendLine("        type    points;");
+            sb.AppendLine("        ordered yes;");
             sb.AppendLine("        axis    xyz;");
             sb.AppendLine("        points");
             sb.AppendLine("        (");
@@ -481,7 +740,7 @@ namespace AeroGH.Engines.OpenFoam
             sb.AppendLine("    }");
             sb.AppendLine(");");
 
-            var path = Path.Combine(caseDir, "system", "sampleDict");
+            var path = Path.Combine(caseDir, "system", "sample");
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllText(path, sb.ToString());
         }
@@ -510,19 +769,9 @@ namespace AeroGH.Engines.OpenFoam
         private static string FormatTime(double time)
             => time.ToString("0.######", CultureInfo.InvariantCulture);
 
-        private static FieldKind? InferKind(string field)
-        {
-            switch (field?.ToUpperInvariant())
-            {
-                case "U": return FieldKind.Velocity;
-                case "P": return FieldKind.Pressure;
-                case "K": return FieldKind.TurbulentKineticEnergy;
-                case "EPSILON": return FieldKind.DissipationRate;
-                case "OMEGA": return FieldKind.SpecificDissipation;
-                case "T": return FieldKind.Temperature;
-                case "NUT": return FieldKind.TurbulentViscosity;
-                default: return null;
-            }
-        }
+        private static CanonicalField? InferKind(string field)
+            => OpenFoamFieldVocabulary.Instance.TryInterpret(field, out var canonical)
+                ? canonical
+                : (CanonicalField?)null;
     }
 }

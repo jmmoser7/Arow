@@ -83,6 +83,40 @@ public class Script_Instance : GH_ScriptInstance
       + " tol=" + tol.ToString(CultureInfo.InvariantCulture));
   }
 
+  /// <summary>The "type" keyword of one patch inside a 0/ field's boundaryField.</summary>
+  string PatchType(string field, string patch)
+  {
+    int at = field.IndexOf("\n    " + patch + "\n", StringComparison.Ordinal);
+    if (at < 0) return "(missing)";
+    int typeAt = field.IndexOf("type", at, StringComparison.Ordinal);
+    if (typeAt < 0) return "(no type)";
+    int end = field.IndexOf(';', typeAt);
+    if (end < 0) return "(unterminated)";
+    return field.Substring(typeAt + 4, end - typeAt - 4).Trim();
+  }
+
+  List<Point3d> ParseVertices(string blockMeshDict)
+  {
+    var pts = new List<Point3d>();
+    int open = blockMeshDict.IndexOf("vertices", StringComparison.Ordinal);
+    int close = open < 0 ? -1 : blockMeshDict.IndexOf(");", open, StringComparison.Ordinal);
+    if (open < 0 || close < 0) return pts;
+
+    foreach (var line in blockMeshDict.Substring(open, close - open).Split('\n'))
+    {
+      var t = line.Trim();
+      if (t.Length < 7 || t[0] != '(' || t[t.Length - 1] != ')') continue;
+      var parts = t.Substring(1, t.Length - 2).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+      if (parts.Length != 3) continue;
+      double x, y, z;
+      if (double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out x) &&
+          double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out y) &&
+          double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out z))
+        pts.Add(new Point3d(x, y, z));
+    }
+    return pts;
+  }
+
   delegate void TestCase();
   void Case(string name, TestCase action)
   {
@@ -196,6 +230,26 @@ public class Script_Instance : GH_ScriptInstance
         var brep = (Brep)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "BuildOrientedBox",
           null, Point3d.Origin, flow, lateral, 0.0, 10.0, -5.0, 5.0, 0.0, 8.0);
         Check("oriented_box", brep != null && brep.IsValid, brep == null ? "null" : "valid=" + brep.IsValid);
+        var bb = brep.GetBoundingBox(true);
+        CheckClose("box_zmin", bb.Min.Z, 0.0, 1e-6);
+        CheckClose("box_zmax", bb.Max.Z, 8.0, 1e-6);
+        Check("box_above_ground", bb.Min.Z >= -1e-6 && bb.Max.Z > bb.Min.Z + 1e-6, "z=" + bb.Min.Z + ".." + bb.Max.Z);
+      });
+      Case("oriented_box_north_wind", () => {
+        // Meteorological 0Â° => flow âˆ’Y; lateral = ZÃ—flow = +X. Domain must rise +Z, not bury below ground.
+        var flow = (Vector3d)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "FlowDirection",
+          new Type[]{ typeof(double) }, 0.0);
+        var lateral = Vector3d.CrossProduct(Vector3d.ZAxis, flow);
+        lateral.Unitize();
+        var geom = new BoundingBox(new Point3d(0,0,0), new Point3d(20,15,40));
+        var brep = (Brep)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "BuildOrientedBox",
+          null, Point3d.Origin, flow, lateral, -60.0, 240.0, -100.0, 120.0, 0.0, 240.0);
+        var bb = brep.GetBoundingBox(true);
+        Check("north_above", bb.Min.Z >= -1e-6, "zmin=" + bb.Min.Z);
+        Check("north_top", bb.Max.Z > 40.0, "zmax=" + bb.Max.Z);
+        bool contains = (bool)InvokeStatic("AeroGH.Components.Geometry.GeometryHelpers", "BoundsContain",
+          new Type[]{ typeof(BoundingBox), typeof(BoundingBox), typeof(double) }, bb, geom, 1e-6);
+        Check("north_encloses", contains, "domain=" + bb.Min + ".." + bb.Max);
       });
 
       // === END SUITE BODY ===

@@ -26,7 +26,7 @@ namespace AeroGH.Components.Meshing
 
         protected override void AeroSolveInstance(IGH_DataAccess da) => ReportStub();
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("MeshGrade");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.MeshGrading);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

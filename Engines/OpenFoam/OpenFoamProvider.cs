@@ -4,27 +4,44 @@ using System.IO;
 using System.Threading;
 using AeroGH.Core;
 using AeroGH.Core.Model;
-using AeroGH.Engines;
 using Rhino.Geometry;
 
 namespace AeroGH.Engines.OpenFoam
 {
-    /// <summary>OpenFOAM RANS provider (simpleFoam validated track).</summary>
+    /// <summary>
+    /// OpenFOAM RANS provider (simpleFoam validated track).
+    ///
+    /// The work is done by collaborators - a planner, an emitter, a launcher and a result
+    /// source - and this type only routes to them. Splitting it that way is what makes a
+    /// second engine tractable: a lattice-Boltzmann backend shares the planning and result
+    /// vocabulary shapes but replaces "write dictionaries" with "generate and compile
+    /// source", and only the collaborator changes.
+    /// </summary>
     public sealed class OpenFoamProvider : ISolverProvider
     {
         private readonly OpenFoamRunner _runner = new OpenFoamRunner();
+
+        private readonly IToolchainProbe _toolchain;
+        private readonly IDiscretizationPlanner _planner;
+        private readonly ICaseEmitter _emitter;
+        private readonly IEngineLauncher _launcher;
+        private readonly IResultSource _results;
+
+        public OpenFoamProvider()
+        {
+            _toolchain = new OpenFoamToolchain();
+            _planner = new OpenFoamPlanner();
+            _emitter = new OpenFoamCaseEmitter(_runner);
+            _launcher = new OpenFoamLauncher(_runner);
+            _results = new OpenFoamResultSource(_runner);
+        }
 
         public SolverEngine Engine => SolverEngine.OpenFoam;
 
         public string DisplayName => "OpenFOAM";
 
-        public SolverCapabilities Capabilities { get; } = new SolverCapabilities
+        public EngineCapabilities Capabilities { get; } = new EngineCapabilities
         {
-            SupportsBuoyancy = true,
-            SupportsTransient = true,
-            SupportsGpu = false,
-            SupportsMultiDirection = true,
-            RequiresWatertightGeometry = true,
             SupportedStudies = new[]
             {
                 StudyType.SteadyWind,
@@ -32,30 +49,64 @@ namespace AeroGH.Engines.OpenFoam
                 StudyType.Buoyancy,
                 StudyType.NaturalVentilation,
             },
+            SupportsSteadyState = true,
+            SupportsTransient = true,
+            SupportsBuoyancy = true,
+            SupportsMultiDirection = true,
+
+            Discretization = DiscretizationStrategy.BodyFittedUnstructured,
+            SupportsLocalRefinement = true,
+            SupportsPrismLayers = true,
+            SupportsNonAxisAlignedDomain = true,
+            RequiresWatertightGeometry = true,
+
+            SupportsWallFunctions = true,
+            SupportsRoughnessZ0 = true,
+
+            SupportsGpu = false,
+            RequiresCompile = false,
+            Tier = FidelityTier.Engineering,
+
+            // snappyHexMesh merges immersed geometry into one patch, so conditions attached
+            // to the user's own surfaces have no patch of their own to land on yet.
+            SupportedBoundaryKinds = new[]
+            {
+                BoundaryKind.AblInflow,
+                BoundaryKind.UniformInflow,
+                BoundaryKind.Outlet,
+                BoundaryKind.Opening,
+                BoundaryKind.Wall,
+                BoundaryKind.Ground,
+                BoundaryKind.Slip,
+                BoundaryKind.Symmetry,
+                BoundaryKind.Thermal,
+            },
         };
 
-        public bool IsAvailable(out string detail)
-            => OpenFoamRunner.TryDetect(out _, out detail);
+        public bool IsAvailable(out string detail) => _toolchain.IsAvailable(out detail);
 
         public CaseHandle WriteCase(CaseSetup setup, IProgressSink progress)
         {
             if (setup == null)
                 throw new ArgumentNullException(nameof(setup));
 
-            var solver = setup.Solver ?? new SolverConfig();
-            var projectDir = ResolveProjectDirectory(setup.ProjectDirectory);
-            var caseName = string.IsNullOrWhiteSpace(setup.Name) ? "case" : setup.Name;
-            var caseDir = Path.Combine(projectDir, caseName);
+            var intent = setup.ToIntent();
+            var caseName = string.IsNullOrWhiteSpace(intent.Name) ? "case" : intent.Name;
+            var caseDir = Path.Combine(ResolveProjectDirectory(intent.ProjectDirectory), caseName);
 
-            progress?.Report(0.05, "Writing OpenFOAM case dictionaries...");
-            OpenFoamDictionaryWriter.WriteCase(setup, caseDir, progress);
+            var boundaries = BoundaryResolver.Resolve(intent.Domain, intent.Boundaries);
+            var plan = _planner.Plan(intent);
+
+            var artifacts = _emitter.Emit(intent, plan, boundaries, caseDir, progress);
+            foreach (var warning in artifacts.Warnings)
+                progress?.Log(warning);
 
             return new CaseHandle
             {
                 Directory = caseDir,
                 Name = caseName,
                 Engine = SolverEngine.OpenFoam,
-                Study = solver.Study,
+                Study = intent.Study?.Type ?? StudyType.SteadyWind,
                 Solved = false,
             };
         }
@@ -66,74 +117,20 @@ namespace AeroGH.Engines.OpenFoam
             IProgressSink progress,
             CancellationToken cancellation)
         {
-            if (caseHandle == null)
-                throw new ArgumentNullException(nameof(caseHandle));
             if (spec == null)
                 throw new ArgumentNullException(nameof(spec));
 
             EnsureAvailable();
-            var caseDir = caseHandle.Directory;
-            if (string.IsNullOrWhiteSpace(caseDir))
-                throw new InvalidOperationException("CaseHandle.Directory is empty.");
 
-            progress?.Report(0.05, "Exporting geometry STL...");
-            var triDir = Path.Combine(caseDir, "constant", "triSurface");
-            Directory.CreateDirectory(triDir);
-            var stlPath = Path.Combine(triDir, OpenFoamDefaults.GeometryStlName);
-            OpenFoamMeshExporter.ExportGeometryStl(spec, stlPath);
-
-            progress?.Report(0.15, "Writing mesh dictionaries...");
-            OpenFoamDictionaryWriter.WriteBlockMeshDict(spec, caseDir);
-            OpenFoamDictionaryWriter.WriteSnappyHexMeshDict(spec, caseDir);
-            OpenFoamDictionaryWriter.WriteSurfaceFeatureExtractDict(caseDir);
-
-            var log = new List<string>();
-
-            progress?.Report(0.25, "Running blockMesh...");
-            var block = _runner.Run(caseDir, "blockMesh", progress, cancellation, "blockMesh");
-            log.Add(block.CombinedLog);
-            block.ThrowIfFailed("blockMesh");
-
-            progress?.Report(0.45, "Extracting surface features...");
-            var features = _runner.Run(
-                caseDir,
-                $"surfaceFeatureExtract {OpenFoamDefaults.GeometryStlName} {OpenFoamDefaults.GeometrySurfaceName}",
-                progress,
-                cancellation,
-                "surfaceFeatureExtract");
-            log.Add(features.CombinedLog);
-            // Optional step — snappy can run without eMesh for simple geometry.
-
-            progress?.Report(0.65, "Running snappyHexMesh...");
-            var snappy = _runner.Run(caseDir, "snappyHexMesh -overwrite", progress, cancellation, "snappyHexMesh");
-            log.Add(snappy.CombinedLog);
-            snappy.ThrowIfFailed("snappyHexMesh");
-
-            progress?.Report(0.85, "Running checkMesh...");
-            var check = _runner.Run(caseDir, "checkMesh", progress, cancellation, "checkMesh");
-            log.Add(check.CombinedLog);
-
-            var combinedLog = string.Join("\n", log);
-            var cellCount = OpenFoamFieldReader.ParseCellCount(combinedLog);
-            if (cellCount <= 0)
-                cellCount = OpenFoamFieldReader.ParseCellCount(check.CombinedLog);
-
-            var isValid = check.ExitCode == 0 && cellCount > 0;
-            var report = BuildMeshReport(check.CombinedLog, cellCount, isValid);
-
-            progress?.Report(1.0, isValid ? $"Mesh complete ({cellCount:N0} cells)" : "Mesh finished with warnings");
-
-            var handle = new MeshHandle
+            var intent = new CaseIntent
             {
-                CaseDirectory = caseDir,
                 Engine = SolverEngine.OpenFoam,
-                CellCount = cellCount,
-                IsValid = isValid,
-                Preview = BuildPreviewMesh(spec),
+                Domain = spec.Domain,
+                Resolution = spec.ToIntent(),
             };
-            if (report != null)
-                handle.Report.AddRange(report);
-            return handle;
+            intent.Geometry.AddRange(spec.Geometry);
+
+            return _launcher.Prepare(caseHandle, intent, _planner.Plan(intent), progress, cancellation);
         }
 
         public void Solve(
@@ -143,70 +140,15 @@ namespace AeroGH.Engines.OpenFoam
             ISolveMonitor monitor,
             CancellationToken cancellation)
         {
-            if (caseHandle == null)
-                throw new ArgumentNullException(nameof(caseHandle));
-
             EnsureAvailable();
-            solver = solver ?? new SolverConfig();
-            run = run ?? new RunConfig();
 
-            var token = monitor?.Cancellation ?? cancellation;
-            var sink = (IProgressSink)monitor ?? NullProgressSink.Instance;
-
-            sink.Report(0.02, "Updating controlDict for solve...");
-            OpenFoamDictionaryWriter.UpdateControlDictForSolve(caseHandle.Directory, solver, run);
-
-            var app = OpenFoamDictionaryWriter.ResolveApplication(solver);
-            var residuals = new Residuals();
-            var iteration = 0;
-            var lastReport = DateTime.UtcNow;
-
-            void OnLog(string line)
+            var setup = new CaseSetup
             {
-                sink.Log(line);
-                OpenFoamFieldReader.ParseResidualLine(line, residuals);
-
-                if ((DateTime.UtcNow - lastReport).TotalMilliseconds < 250)
-                    return;
-
-                lastReport = DateTime.UtcNow;
-                iteration = Math.Max(iteration, residuals.Iterations);
-                var fraction = run.MaxIterations > 0
-                    ? Math.Min(0.99, iteration / (double)run.MaxIterations)
-                    : 0.5;
-
-                monitor?.ReportResiduals(CloneResiduals(residuals));
-                monitor?.Report(fraction, $"Solving ({app})");
-            }
-
-            var wrappedSink = new LoggingProgressSink(sink, OnLog);
-            sink.Report(0.05, $"Running {app}...");
-
-            var result = _runner.Run(caseHandle.Directory, app, wrappedSink, token, app);
-            result.ThrowIfFailed(app);
-
-            iteration = Math.Max(iteration, residuals.Iterations);
-            if (iteration == 0)
-                iteration = run.MaxIterations;
-
-            residuals.Iterations = iteration;
-            residuals.Verdict = OpenFoamFieldReader.EvaluateVerdict(residuals, run.ConvergenceCriterion);
-            residuals.Message = residuals.Verdict switch
-            {
-                ConvergenceVerdict.Converged => "Residuals met the convergence criterion.",
-                ConvergenceVerdict.Converging => "Solution is still converging.",
-                ConvergenceVerdict.Stalled => "Residuals stopped improving before reaching the criterion.",
-                ConvergenceVerdict.Diverged => "Solution diverged (check boundary conditions and schemes).",
-                _ => "Convergence could not be determined from the solver log.",
+                Solver = solver ?? new SolverConfig(),
+                Run = run ?? new RunConfig(),
             };
 
-            monitor?.ReportResiduals(residuals);
-            monitor?.Report(1.0, residuals.Verdict.ToString());
-
-            caseHandle.Study = solver.Study;
-            caseHandle.Solved = true;
-            caseHandle.LastRun = DateTime.UtcNow;
-            OpenFoamFieldReader.PopulateCaseTimes(caseHandle);
+            _launcher.Run(caseHandle, setup.ToIntent(), monitor, cancellation);
         }
 
         public FieldResult ReadField(
@@ -215,23 +157,17 @@ namespace AeroGH.Engines.OpenFoam
             double? time,
             IReadOnlyList<Point3d> samplePoints)
         {
-            if (caseHandle == null)
-                throw new ArgumentNullException(nameof(caseHandle));
             if (string.IsNullOrWhiteSpace(field))
                 throw new ArgumentException("Field name is required.", nameof(field));
 
             EnsureAvailable();
 
-            var result = OpenFoamFieldReader.ReadFieldFromCase(
-                caseHandle,
-                field,
-                time,
-                samplePoints,
-                _runner,
-                CancellationToken.None);
-
-            result.Source = caseHandle;
-            return result;
+            return _results.Read(caseHandle, new FieldReadRequest
+            {
+                EngineFieldName = field,
+                Time = time,
+                SamplePoints = samplePoints,
+            });
         }
 
         private void EnsureAvailable()
@@ -246,75 +182,6 @@ namespace AeroGH.Engines.OpenFoam
                 return projectDirectory;
 
             return Path.Combine(Path.GetTempPath(), OpenFoamDefaults.DefaultProjectRoot);
-        }
-
-        private static IEnumerable<string> BuildMeshReport(string checkLog, long cellCount, bool isValid)
-        {
-            yield return $"Cells: {cellCount:N0}";
-            yield return isValid ? "checkMesh: passed" : "checkMesh: review log for warnings";
-
-            if (string.IsNullOrWhiteSpace(checkLog))
-                yield break;
-
-            foreach (var line in checkLog.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (line.IndexOf("Mesh ok", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    line.IndexOf("Failed", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    line.IndexOf("cells:", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    yield return line.Trim();
-                }
-            }
-        }
-
-        private static Mesh BuildPreviewMesh(MeshSpec spec)
-        {
-            var domain = spec?.Domain;
-            if (domain?.Boundary == null || !domain.Boundary.IsValid)
-                return null;
-
-            var mp = MeshingParameters.Default;
-            var meshes = Rhino.Geometry.Mesh.CreateFromBrep(domain.Boundary, mp);
-            if (meshes == null || meshes.Length == 0)
-                return null;
-
-            var combined = new Rhino.Geometry.Mesh();
-            foreach (var m in meshes)
-                combined.Append(m);
-            return combined.IsValid ? combined : null;
-        }
-
-        private static Residuals CloneResiduals(Residuals source)
-        {
-            var copy = new Residuals
-            {
-                Iterations = source.Iterations,
-                Verdict = source.Verdict,
-                Message = source.Message,
-            };
-            foreach (var kv in source.Series)
-                copy.Series[kv.Key] = new List<double>(kv.Value);
-            return copy;
-        }
-
-        private sealed class LoggingProgressSink : IProgressSink
-        {
-            private readonly IProgressSink _inner;
-            private readonly Action<string> _onLog;
-
-            public LoggingProgressSink(IProgressSink inner, Action<string> onLog)
-            {
-                _inner = inner;
-                _onLog = onLog;
-            }
-
-            public void Report(double fraction, string status) => _inner?.Report(fraction, status);
-
-            public void Log(string line)
-            {
-                _inner?.Log(line);
-                _onLog?.Invoke(line);
-            }
         }
     }
 }

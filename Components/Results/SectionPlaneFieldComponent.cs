@@ -32,17 +32,22 @@ namespace AeroGH.Components.Results
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            var haveCase = RequireInput("Case");
+            var havePlane = RequireInput("Plane");
+            if (!haveCase || !havePlane)
+                return;
+
             GH_CaseHandle caseGoo = null;
             if (!GetData(da, "Case", ref caseGoo) || caseGoo?.Value == null)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Case input is required.");
+                ReportUnusableInput("Case", "Case could not be read. Connect the Case output of a solver component.");
                 return;
             }
 
             var plane = Plane.WorldXY;
             if (!GetData(da, "Plane", ref plane))
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Plane input is required.");
+                ReportUnusableInput("Plane", "Plane could not be read as a plane.");
                 return;
             }
 
@@ -83,7 +88,7 @@ namespace AeroGH.Components.Results
             }
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("SecField");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.SectionPlaneField);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

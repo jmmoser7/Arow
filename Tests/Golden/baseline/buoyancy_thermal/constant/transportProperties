@@ -1,0 +1,13 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      transportProperties;
+}
+
+nu              1.5E-5;
+TRef            293.15;
+beta            3.43E-3;
+rho             rhoRef;
+rhoRef          1.0;

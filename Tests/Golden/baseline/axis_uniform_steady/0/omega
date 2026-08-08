@@ -1,0 +1,46 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       volScalarField;
+    object      omega;
+}
+
+dimensions      [0 0 -1 0 0 0 0];
+internalField   uniform 1;
+boundaryField
+{
+    xMin
+    {
+type            slip;
+    }
+    xMax
+    {
+type            slip;
+    }
+    yMin
+    {
+type            inletOutlet;
+        inletValue      uniform 1;
+        value           uniform 1;
+    }
+    yMax
+    {
+type            fixedValue;
+        value           uniform 687151.455726;
+    }
+    zMin
+    {
+type            omegaWallFunction;
+        value           uniform 1;
+    }
+    zMax
+    {
+type            slip;
+    }
+    geometry
+    {
+type            omegaWallFunction;
+        value           uniform 1;
+    }
+}

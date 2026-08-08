@@ -1,0 +1,47 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       volVectorField;
+    object      U;
+}
+
+dimensions      [0 1 -1 0 0 0 0];
+internalField   uniform (0 0 0);
+boundaryField
+{
+    xMin
+    {
+type            atmBoundaryLayerInletVelocity;
+        Uref            6.5;
+        Zref            10;
+        z0              uniform 0.03;
+        flowDirection   (1 0 0);
+        value           uniform (6.5 0 0);
+    }
+    xMax
+    {
+type            pressureInletOutletVelocity;
+        value           uniform (0 0 0);
+    }
+    yMin
+    {
+type            slip;
+    }
+    yMax
+    {
+type            slip;
+    }
+    zMin
+    {
+type            noSlip;
+    }
+    zMax
+    {
+type            slip;
+    }
+    geometry
+    {
+type            noSlip;
+    }
+}

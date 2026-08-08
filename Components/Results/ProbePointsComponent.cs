@@ -20,28 +20,44 @@ namespace AeroGH.Components.Results
             inputs.AddParam("Case", "Case", "Solved case handle.",
                             () => new Param_CaseHandle(), InputTier.Primary);
             inputs.AddPoint("Points", "P", "Probe locations.", InputTier.Primary, GH_ParamAccess.list);
-            inputs.AddText("Field", "F", "Field name to sample.", InputTier.Optional, "U");
+            inputs.AddText("Field", "F",
+                           "Field to sample: U (velocity), p (kinematic pressure), k, omega, nut, T.",
+                           InputTier.Optional, "U");
+            inputs.AddNumber("Time", "T",
+                             "Time or iteration to read. Empty reads the latest written time.",
+                             InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterAeroOutputs(AeroOutputs outputs)
         {
-            pManager.AddNumberParameter("Values", "V", "Scalar values or vector magnitudes.", GH_ParamAccess.list);
-            pManager.AddVectorParameter("Vectors", "Vec", "Vector values (empty for scalar fields).", GH_ParamAccess.list);
+            outputs.AddNumber("Values", "V", "Scalar values or vector magnitudes.",
+                              InputTier.Primary, GH_ParamAccess.list);
+            outputs.AddVector("Vectors", "Vec", "Vector values (empty for scalar fields).",
+                              InputTier.Optional, GH_ParamAccess.list);
+            outputs.AddPoint("Points", "P",
+                             "The probe locations, in the same order as the values.",
+                             InputTier.Optional, GH_ParamAccess.list);
         }
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            var haveCase = RequireInput("Case");
+            var havePoints = RequireInput("Points");
+            if (!haveCase || !havePoints)
+                return;
+
             GH_CaseHandle caseGoo = null;
             if (!GetData(da, "Case", ref caseGoo) || caseGoo?.Value == null)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Case input is required.");
+                ReportUnusableInput("Case", "Case could not be read. Connect the Case output of a solver component.");
                 return;
             }
 
             var probePoints = new List<Point3d>();
-            if (!GetDataList(da, "Points", probePoints) || probePoints.Count == 0)
+            GetDataList(da, "Points", probePoints);
+            if (probePoints.Count == 0)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "At least one probe point is required.");
+                ReportUnusableInput("Points", "Points contained no valid locations to sample.");
                 return;
             }
 
@@ -51,17 +67,28 @@ namespace AeroGH.Components.Results
             if (!ResultsHelpers.TryResolveProvider(caseHandle, this, out var provider))
                 return;
 
+            double? time = null;
+            var requestedTime = 0.0;
+            if (GetData(da, "Time", ref requestedTime))
+                time = requestedTime;
+
             try
             {
-                var field = provider.ReadField(caseHandle, fieldName, null, probePoints);
+                var field = provider.ReadField(caseHandle, fieldName, time, probePoints);
                 if (field == null)
                 {
                     AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "Probe read returned no data.");
                     return;
                 }
 
-                da.SetDataList(0, ResultsHelpers.ExtractValues(field));
-                da.SetDataList(1, field.Vectors);
+                foreach (var warning in field.Warnings)
+                    AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, warning);
+
+                SetDataList(da, "Values", ResultsHelpers.ExtractValues(field));
+                SetDataList(da, "Vectors", field.Vectors);
+                SetDataList(da, "Points", field.Points);
+
+                Message = $"{fieldName} @ {field.Time:0.###}";
             }
             catch (Exception ex)
             {
@@ -70,7 +97,7 @@ namespace AeroGH.Components.Results
             }
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Probe");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.ProbePoints);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

@@ -14,46 +14,79 @@ namespace AeroGH.Engines.OpenFoam
     internal static class OpenFoamDictionaryWriter
     {
         public static void WriteCase(CaseSetup setup, string caseDir, IProgressSink progress)
+            => WriteCase(setup, caseDir, progress, openFoamMajorVersion: 0);
+
+        public static void WriteCase(CaseSetup setup, string caseDir, IProgressSink progress,
+            int openFoamMajorVersion)
         {
             var solver = setup.Solver ?? new SolverConfig();
             var run = setup.Run ?? new RunConfig();
             var study = solver.Study;
             var thermal = study == StudyType.Buoyancy || study == StudyType.NaturalVentilation;
+            var modules = UsesSolverModules(openFoamMajorVersion);
 
             Directory.CreateDirectory(caseDir);
             Directory.CreateDirectory(Path.Combine(caseDir, "system"));
             Directory.CreateDirectory(Path.Combine(caseDir, "constant"));
             Directory.CreateDirectory(Path.Combine(caseDir, "0"));
 
-            var app = ResolveApplication(solver);
             var patches = BuildPatchMap(setup.BoundaryConditions, setup.Domain);
 
-            WriteText(Path.Combine(caseDir, "system", "controlDict"), BuildControlDict(app, run, solver, study));
+            WriteText(Path.Combine(caseDir, "system", "controlDict"),
+                      BuildControlDict(run, solver, study, openFoamMajorVersion));
             WriteText(Path.Combine(caseDir, "system", "fvSchemes"), BuildFvSchemes(solver));
             WriteText(Path.Combine(caseDir, "system", "fvSolution"), BuildFvSolution(solver, run, patches, thermal));
-            WriteText(Path.Combine(caseDir, "constant", "transportProperties"), BuildTransportProperties(solver, thermal));
-            WriteText(Path.Combine(caseDir, "constant", "turbulenceProperties"), BuildTurbulenceProperties(solver));
 
-            WriteText(Path.Combine(caseDir, "0", "U"), BuildUField(patches, setup.BoundaryConditions, solver));
+            // OpenFOAM 11 renamed the constant/ dictionaries: transportProperties became
+            // physicalProperties and turbulenceProperties became momentumTransport.
+            if (modules)
+            {
+                WriteText(Path.Combine(caseDir, "constant", "physicalProperties"),
+                          BuildPhysicalProperties(solver, thermal));
+                WriteText(Path.Combine(caseDir, "constant", "momentumTransport"),
+                          BuildMomentumTransport(solver));
+            }
+            else
+            {
+                WriteText(Path.Combine(caseDir, "constant", "transportProperties"),
+                          BuildTransportProperties(solver, thermal));
+                WriteText(Path.Combine(caseDir, "constant", "turbulenceProperties"),
+                          BuildTurbulenceProperties(solver));
+            }
+
+            WriteText(Path.Combine(caseDir, "0", "U"), BuildUField(patches, solver));
             WriteText(Path.Combine(caseDir, "0", "p"), BuildPField(patches, thermal));
             if (solver.Turbulence != TurbulenceModel.Laminar)
             {
-                WriteText(Path.Combine(caseDir, "0", "k"), BuildKField(patches, setup.BoundaryConditions, solver));
+                WriteText(Path.Combine(caseDir, "0", "k"), BuildKField(patches, solver));
                 if (UsesEpsilon(solver.Turbulence))
-                    WriteText(Path.Combine(caseDir, "0", "epsilon"), BuildEpsilonField(patches, setup.BoundaryConditions, solver));
+                    WriteText(Path.Combine(caseDir, "0", "epsilon"), BuildEpsilonField(patches, solver));
                 else
-                    WriteText(Path.Combine(caseDir, "0", "omega"), BuildOmegaField(patches, setup.BoundaryConditions, solver));
+                    WriteText(Path.Combine(caseDir, "0", "omega"), BuildOmegaField(patches, solver));
                 WriteText(Path.Combine(caseDir, "0", "nut"), BuildNutField(patches));
             }
 
             if (thermal)
-                WriteText(Path.Combine(caseDir, "0", "T"), BuildTField(patches, setup.BoundaryConditions, solver));
+                WriteText(Path.Combine(caseDir, "0", "T"), BuildTField(patches, solver));
 
             progress?.Report(1.0, $"Case written to {caseDir}");
         }
 
+        /// <summary>OpenFOAM 12+ dispatches solvers as foamRun modules instead of standalone binaries.</summary>
+        internal static bool UsesSolverModules(int openFoamMajorVersion) => openFoamMajorVersion >= 11;
+
         public static string ResolveApplication(SolverConfig solver)
+            => ResolveApplication(solver, openFoamMajorVersion: 0);
+
+        /// <summary>
+        /// The controlDict <c>application</c> entry. OpenFOAM 12+ always runs <c>foamRun</c>
+        /// and selects the physics through the separate <c>solver</c> entry.
+        /// </summary>
+        public static string ResolveApplication(SolverConfig solver, int openFoamMajorVersion)
         {
+            if (UsesSolverModules(openFoamMajorVersion))
+                return "foamRun";
+
             switch (solver.Study)
             {
                 case StudyType.TransientWind:
@@ -64,6 +97,28 @@ namespace AeroGH.Engines.OpenFoam
                 default:
                     return "simpleFoam";
             }
+        }
+
+        /// <summary>The foamRun module name for OpenFOAM 12+ (controlDict <c>solver</c> entry).</summary>
+        public static string ResolveSolverModule(SolverConfig solver)
+        {
+            switch (solver.Study)
+            {
+                case StudyType.Buoyancy:
+                case StudyType.NaturalVentilation:
+                    return "buoyantFoam";
+                default:
+                    return "incompressibleFluid";
+            }
+        }
+
+        /// <summary>The command line used to launch the solve.</summary>
+        public static string ResolveRunCommand(SolverConfig solver, int openFoamMajorVersion)
+        {
+            var app = ResolveApplication(solver, openFoamMajorVersion);
+            return UsesSolverModules(openFoamMajorVersion)
+                ? $"{app} -solver {ResolveSolverModule(solver)}"
+                : app;
         }
 
         public static void WriteBlockMeshDict(MeshSpec spec, string caseDir)
@@ -77,9 +132,14 @@ namespace AeroGH.Engines.OpenFoam
                 throw new InvalidOperationException("Domain bounds are invalid.");
 
             var cellSize = ResolveBaseCellSize(spec);
-            var dx = Math.Max(b.Max.X - b.Min.X, cellSize);
-            var dy = Math.Max(b.Max.Y - b.Min.Y, cellSize);
-            var dz = Math.Max(b.Max.Z - b.Min.Z, cellSize);
+
+            // Mesh the wind-aligned box, not its world bounding box. For a direction that is
+            // not a multiple of 90 degrees the two differ substantially, and meshing the
+            // bounding box would both waste cells and put the inlet at an angle to the flow.
+            var corners = domain.Corners();
+            var dx = Math.Max(domain.IsOriented ? domain.LocalExtents[0].Length : b.Max.X - b.Min.X, cellSize);
+            var dy = Math.Max(domain.IsOriented ? domain.LocalExtents[1].Length : b.Max.Y - b.Min.Y, cellSize);
+            var dz = Math.Max(domain.IsOriented ? domain.LocalExtents[2].Length : b.Max.Z - b.Min.Z, cellSize);
 
             var nx = Math.Max(1, (int)Math.Ceiling(dx / cellSize));
             var ny = Math.Max(1, (int)Math.Ceiling(dy / cellSize));
@@ -98,14 +158,8 @@ namespace AeroGH.Engines.OpenFoam
             sb.AppendLine();
             sb.AppendLine("vertices");
             sb.AppendLine("(");
-            sb.AppendLine($"    ({F(b.Min.X)} {F(b.Min.Y)} {F(b.Min.Z)})");
-            sb.AppendLine($"    ({F(b.Max.X)} {F(b.Min.Y)} {F(b.Min.Z)})");
-            sb.AppendLine($"    ({F(b.Max.X)} {F(b.Max.Y)} {F(b.Min.Z)})");
-            sb.AppendLine($"    ({F(b.Min.X)} {F(b.Max.Y)} {F(b.Min.Z)})");
-            sb.AppendLine($"    ({F(b.Min.X)} {F(b.Min.Y)} {F(b.Max.Z)})");
-            sb.AppendLine($"    ({F(b.Max.X)} {F(b.Min.Y)} {F(b.Max.Z)})");
-            sb.AppendLine($"    ({F(b.Max.X)} {F(b.Max.Y)} {F(b.Max.Z)})");
-            sb.AppendLine($"    ({F(b.Min.X)} {F(b.Max.Y)} {F(b.Max.Z)})");
+            foreach (var c in corners)
+                sb.AppendLine($"    ({F(c.X)} {F(c.Y)} {F(c.Z)})");
             sb.AppendLine(");");
             sb.AppendLine();
             sb.AppendLine("blocks");
@@ -131,8 +185,9 @@ namespace AeroGH.Engines.OpenFoam
             var domain = spec.Domain;
             var b = domain?.Bounds ?? BoundingBox.Unset;
             var cellSize = ResolveBaseCellSize(spec);
-            var (surfMin, surfMax) = QualitySurfaceLevels(spec.QualityPreset);
-            var loc = LocationInMesh(b);
+            var (surfMin, surfMax) = QualitySurfaceLevels(spec);
+            var loc = LocationInMesh(domain);
+            var layers = Math.Max(0, spec.LayerCount);
 
             var sb = new StringBuilder();
             sb.AppendLine("FoamFile");
@@ -145,7 +200,7 @@ namespace AeroGH.Engines.OpenFoam
             sb.AppendLine();
             sb.AppendLine("castellatedMesh true;");
             sb.AppendLine("snap            true;");
-            sb.AppendLine("addLayers       false;");
+            sb.AppendLine($"addLayers       {(layers > 0 ? "true" : "false")};");
             sb.AppendLine();
             sb.AppendLine("geometry");
             sb.AppendLine("{");
@@ -223,6 +278,20 @@ namespace AeroGH.Engines.OpenFoam
             sb.AppendLine();
             sb.AppendLine("addLayersControls");
             sb.AppendLine("{");
+            sb.AppendLine("    layers");
+            sb.AppendLine("    {");
+            if (layers > 0)
+            {
+                sb.AppendLine($"        \"{OpenFoamDefaults.GeometrySurfaceName}.*\"");
+                sb.AppendLine("        {");
+                sb.AppendLine($"            nSurfaceLayers {layers};");
+                sb.AppendLine("        }");
+                sb.AppendLine("        zMin");
+                sb.AppendLine("        {");
+                sb.AppendLine($"            nSurfaceLayers {layers};");
+                sb.AppendLine("        }");
+            }
+            sb.AppendLine("    }");
             sb.AppendLine("    relativeSizes true;");
             sb.AppendLine("    expansionRatio 1.2;");
             sb.AppendLine("    finalLayerThickness 0.3;");
@@ -265,6 +334,59 @@ namespace AeroGH.Engines.OpenFoam
             WriteText(Path.Combine(caseDir, "system", "snappyHexMeshDict"), sb.ToString());
         }
 
+        /// <summary>
+        /// Geometric decomposition into <paramref name="cores"/> subdomains. The <c>simple</c>
+        /// method is built in, so a parallel solve does not depend on scotch or metis being
+        /// present in the installation.
+        /// </summary>
+        public static void WriteDecomposeParDict(string caseDir, int cores)
+        {
+            var (nx, ny, nz) = FactorSubdomains(cores);
+
+            var sb = new StringBuilder();
+            sb.AppendLine("FoamFile");
+            sb.AppendLine("{");
+            sb.AppendLine("    version     2.0;");
+            sb.AppendLine("    format      ascii;");
+            sb.AppendLine("    class       dictionary;");
+            sb.AppendLine("    object      decomposeParDict;");
+            sb.AppendLine("}");
+            sb.AppendLine();
+            sb.AppendLine($"numberOfSubdomains {nx * ny * nz};");
+            sb.AppendLine("method          simple;");
+            sb.AppendLine();
+            sb.AppendLine("simpleCoeffs");
+            sb.AppendLine("{");
+            sb.AppendLine($"    n               ({nx} {ny} {nz});");
+            sb.AppendLine("    delta           0.001;");
+            sb.AppendLine("}");
+
+            WriteText(Path.Combine(caseDir, "system", "decomposeParDict"), sb.ToString());
+        }
+
+        /// <summary>
+        /// Split <paramref name="cores"/> across the horizontal axes, alternating between
+        /// them. A wind domain is far wider than it is tall, so splitting the vertical would
+        /// only create large inter-processor faces for no gain.
+        /// </summary>
+        internal static (int x, int y, int z) FactorSubdomains(int cores)
+        {
+            var n = new[] { 1, 1, 1 };
+            var remaining = Math.Max(1, cores);
+            var next = 0;
+
+            for (var factor = 2; factor <= remaining; factor++)
+            {
+                while (remaining % factor == 0)
+                {
+                    n[next++ % 2] *= factor;
+                    remaining /= factor;
+                }
+            }
+
+            return (n[0], n[1], n[2]);
+        }
+
         public static void WriteSurfaceFeatureExtractDict(string caseDir)
         {
             var sb = new StringBuilder();
@@ -287,49 +409,21 @@ namespace AeroGH.Engines.OpenFoam
         }
 
         public static void UpdateControlDictForSolve(string caseDir, SolverConfig solver, RunConfig run)
+            => UpdateControlDictForSolve(caseDir, solver, run, openFoamMajorVersion: 0);
+
+        public static void UpdateControlDictForSolve(string caseDir, SolverConfig solver, RunConfig run,
+            int openFoamMajorVersion)
         {
+            // Always start from time 0, never latestTime. AeroGH has no "continue a run"
+            // operation, and every solve follows a fresh mesh and freshly written 0/
+            // fields. Resuming from a leftover time directory would either skip the run
+            // entirely (latest == endTime) or read fields written for a different mesh.
             var path = Path.Combine(caseDir, "system", "controlDict");
-            var app = ResolveApplication(solver);
-            var endTime = solver.Study == StudyType.TransientWind
-                ? (run.EndTime ?? run.MaxIterations)
-                : run.MaxIterations;
-
-            var sb = new StringBuilder();
-            sb.AppendLine("FoamFile");
-            sb.AppendLine("{");
-            sb.AppendLine("    version     2.0;");
-            sb.AppendLine("    format      ascii;");
-            sb.AppendLine("    class       dictionary;");
-            sb.AppendLine("    object      controlDict;");
-            sb.AppendLine("}");
-            sb.AppendLine();
-            sb.AppendLine($"application     {app};");
-            sb.AppendLine("startFrom       latestTime;");
-            sb.AppendLine("startTime       0;");
-            sb.AppendLine($"stopAt          endTime;");
-            sb.AppendLine($"endTime         {F(endTime)};");
-            sb.AppendLine($"deltaT          {F(run.DeltaT ?? 1.0)};");
-            sb.AppendLine("writeControl    timeStep;");
-            sb.AppendLine($"writeInterval   {run.WriteInterval};");
-            sb.AppendLine("purgeWrite      0;");
-            sb.AppendLine("writeFormat     ascii;");
-            sb.AppendLine("writePrecision  6;");
-            sb.AppendLine("writeCompression off;");
-            sb.AppendLine("timeFormat      general;");
-            sb.AppendLine("timePrecision   6;");
-            sb.AppendLine("runTimeModifiable true;");
-
-            if (solver.Study == StudyType.TransientWind && run.MaxCourant.HasValue)
-            {
-                sb.AppendLine();
-                sb.AppendLine("adjustTimeStep  yes;");
-                sb.AppendLine($"maxCo           {F(run.MaxCourant.Value)};");
-            }
-
-            WriteText(path, sb.ToString());
+            WriteText(path, BuildControlDict(run, solver, solver.Study, openFoamMajorVersion));
         }
 
-        private static string BuildControlDict(string application, RunConfig run, SolverConfig solver, StudyType study)
+        private static string BuildControlDict(RunConfig run, SolverConfig solver, StudyType study,
+            int openFoamMajorVersion)
         {
             var endTime = study == StudyType.TransientWind ? (run.EndTime ?? run.MaxIterations) : run.MaxIterations;
             var sb = new StringBuilder();
@@ -341,7 +435,9 @@ namespace AeroGH.Engines.OpenFoam
             sb.AppendLine("    object      controlDict;");
             sb.AppendLine("}");
             sb.AppendLine();
-            sb.AppendLine($"application     {application};");
+            sb.AppendLine($"application     {ResolveApplication(solver, openFoamMajorVersion)};");
+            if (UsesSolverModules(openFoamMajorVersion))
+                sb.AppendLine($"solver          {ResolveSolverModule(solver)};");
             sb.AppendLine("startFrom       startTime;");
             sb.AppendLine("startTime       0;");
             sb.AppendLine("stopAt          endTime;");
@@ -356,6 +452,14 @@ namespace AeroGH.Engines.OpenFoam
             sb.AppendLine("timeFormat      general;");
             sb.AppendLine("timePrecision   6;");
             sb.AppendLine("runTimeModifiable true;");
+
+            if (study == StudyType.TransientWind && run.MaxCourant.HasValue)
+            {
+                sb.AppendLine();
+                sb.AppendLine("adjustTimeStep  yes;");
+                sb.AppendLine($"maxCo           {F(run.MaxCourant.Value)};");
+            }
+
             return sb.ToString();
         }
 
@@ -530,30 +634,46 @@ namespace AeroGH.Engines.OpenFoam
                 sb.AppendLine("}");
             }
 
+            // Under-relaxation follows the scheme preset, because the two are the same
+            // decision: robust discretisation with aggressive relaxation converges to a
+            // smeared answer, and second-order schemes with loose relaxation diverge.
+            var (relaxP, relaxU) = RelaxationFactors(solver.SchemePreset);
+
             sb.AppendLine();
             sb.AppendLine("relaxationFactors");
             sb.AppendLine("{");
             sb.AppendLine("    fields");
             sb.AppendLine("    {");
-            sb.AppendLine("        p               0.3;");
-            sb.AppendLine("        U               0.7;");
+            sb.AppendLine($"        p               {F(relaxP)};");
+            sb.AppendLine($"        U               {F(relaxU)};");
             if (solver.Turbulence != TurbulenceModel.Laminar)
             {
-                sb.AppendLine("        k               0.7;");
-                sb.AppendLine("        omega           0.7;");
-                sb.AppendLine("        epsilon         0.7;");
+                sb.AppendLine($"        k               {F(relaxU)};");
+                sb.AppendLine($"        omega           {F(relaxU)};");
+                sb.AppendLine($"        epsilon         {F(relaxU)};");
             }
             if (thermal)
-                sb.AppendLine("        T               0.7;");
+                sb.AppendLine($"        T               {F(relaxU)};");
             sb.AppendLine("    }");
             sb.AppendLine("    equations");
             sb.AppendLine("    {");
-            sb.AppendLine("        U               0.7;");
-            sb.AppendLine("        \"U.*\"           0.7;");
+            sb.AppendLine($"        U               {F(relaxU)};");
+            sb.AppendLine($"        \"U.*\"           {F(relaxU)};");
             sb.AppendLine("    }");
             sb.AppendLine("}");
 
             return sb.ToString();
+        }
+
+        /// <summary>Pressure and momentum under-relaxation for a scheme preset.</summary>
+        private static (double p, double u) RelaxationFactors(string preset)
+        {
+            switch ((preset ?? "balanced").ToLowerInvariant())
+            {
+                case "robust": return (0.2, 0.5);
+                case "accurate": return (0.4, 0.8);
+                default: return (0.3, 0.7);
+            }
         }
 
         private static string BuildTransportProperties(SolverConfig solver, bool thermal)
@@ -567,7 +687,7 @@ namespace AeroGH.Engines.OpenFoam
             sb.AppendLine("    object      transportProperties;");
             sb.AppendLine("}");
             sb.AppendLine();
-            sb.AppendLine($"nu              {FmtSci(OpenFoamDefaults.AirKinematicViscosity)};");
+            sb.AppendLine($"nu              {FmtSci(Viscosity(solver))};");
 
             if (thermal)
             {
@@ -577,6 +697,61 @@ namespace AeroGH.Engines.OpenFoam
                 sb.AppendLine("rhoRef          1.0;");
             }
 
+            return sb.ToString();
+        }
+
+        /// <summary>OpenFOAM 11+ replacement for constant/transportProperties.</summary>
+        private static string BuildPhysicalProperties(SolverConfig solver, bool thermal)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("FoamFile");
+            sb.AppendLine("{");
+            sb.AppendLine("    version     2.0;");
+            sb.AppendLine("    format      ascii;");
+            sb.AppendLine("    class       dictionary;");
+            sb.AppendLine("    object      physicalProperties;");
+            sb.AppendLine("}");
+            sb.AppendLine();
+            sb.AppendLine("viscosityModel  constant;");
+            sb.AppendLine($"nu              [0 2 -1 0 0 0 0] {FmtSci(Viscosity(solver))};");
+
+            if (thermal)
+            {
+                sb.AppendLine($"TRef            {F(solver.ReferenceTemperature)};");
+                sb.AppendLine($"beta            {FmtSci(solver.ThermalExpansion)};");
+            }
+
+            return sb.ToString();
+        }
+
+        /// <summary>OpenFOAM 11+ replacement for constant/turbulenceProperties.</summary>
+        private static string BuildMomentumTransport(SolverConfig solver)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("FoamFile");
+            sb.AppendLine("{");
+            sb.AppendLine("    version     2.0;");
+            sb.AppendLine("    format      ascii;");
+            sb.AppendLine("    class       dictionary;");
+            sb.AppendLine("    object      momentumTransport;");
+            sb.AppendLine("}");
+            sb.AppendLine();
+
+            if (solver.Turbulence == TurbulenceModel.Laminar)
+            {
+                sb.AppendLine("simulationType  laminar;");
+                return sb.ToString();
+            }
+
+            sb.AppendLine("simulationType  RAS;");
+            sb.AppendLine();
+            sb.AppendLine("RAS");
+            sb.AppendLine("{");
+            // OpenFOAM 11+ renamed the RASModel key to model.
+            sb.AppendLine("    model           " + RasModelName(solver.Turbulence) + ";");
+            sb.AppendLine("    turbulence      on;");
+            sb.AppendLine("    printCoeffs     on;");
+            sb.AppendLine("}");
             return sb.ToString();
         }
 
@@ -609,21 +784,17 @@ namespace AeroGH.Engines.OpenFoam
             return sb.ToString();
         }
 
-        private static string BuildEpsilonField(
-            IReadOnlyList<PatchInfo> patches,
-            IReadOnlyList<BoundaryCondition> bcs,
-            SolverConfig solver)
+        private static string BuildEpsilonField(IReadOnlyList<PatchInfo> patches, SolverConfig solver)
         {
-            var sb = FieldHeader("volScalarField", "epsilon", "(0 2 -3 0 0 0 0)");
+            var sb = FieldHeader("volScalarField", "epsilon", "[0 2 -3 0 0 0 0]");
             sb.AppendLine("internalField   uniform 0.1;");
             sb.AppendLine("boundaryField");
             sb.AppendLine("{");
             foreach (var patch in patches)
             {
-                var bc = bcs.FirstOrDefault(b => string.Equals(b.Name, patch.Name, StringComparison.OrdinalIgnoreCase));
                 sb.AppendLine($"    {patch.Name}");
                 sb.AppendLine("    {");
-                sb.AppendLine(PatchEpsilonEntry(patch, bc, solver));
+                sb.AppendLine(PatchEpsilonEntry(patch, patch.Condition, solver));
                 sb.AppendLine("    }");
             }
             sb.AppendLine("}");
@@ -632,10 +803,12 @@ namespace AeroGH.Engines.OpenFoam
 
         private static string PatchEpsilonEntry(PatchInfo patch, BoundaryCondition bc, SolverConfig solver)
         {
-            if (patch.IsInlet)
+            if (patch.IsInlet && bc != null)
                 return $"type            fixedValue;\n        value           uniform {F(EstimateEpsilon(bc))};";
             if (patch.IsWall || patch.IsGround)
                 return "type            epsilonWallFunction;\n        value           uniform 0.1;";
+            if (patch.IsSlip)
+                return "type            slip;";
             return "type            zeroGradient;";
         }
 
@@ -649,21 +822,17 @@ namespace AeroGH.Engines.OpenFoam
         private static bool UsesEpsilon(TurbulenceModel model)
             => model == TurbulenceModel.KEpsilon || model == TurbulenceModel.RealizableKEpsilon;
 
-        private static string BuildUField(
-            IReadOnlyList<PatchInfo> patches,
-            IReadOnlyList<BoundaryCondition> bcs,
-            SolverConfig solver)
+        private static string BuildUField(IReadOnlyList<PatchInfo> patches, SolverConfig solver)
         {
-            var sb = FieldHeader("volVectorField", "U", "(0 1 -1)");
+            var sb = FieldHeader("volVectorField", "U", "[0 1 -1 0 0 0 0]");
             sb.AppendLine("internalField   uniform (0 0 0);");
             sb.AppendLine("boundaryField");
             sb.AppendLine("{");
             foreach (var patch in patches)
             {
-                var bc = bcs.FirstOrDefault(b => string.Equals(b.Name, patch.Name, StringComparison.OrdinalIgnoreCase));
                 sb.AppendLine($"    {patch.Name}");
                 sb.AppendLine("    {");
-                sb.AppendLine(PatchUEntry(patch, bc, solver));
+                sb.AppendLine(PatchUEntry(patch, patch.Condition, solver));
                 sb.AppendLine("    }");
             }
             sb.AppendLine("}");
@@ -672,7 +841,7 @@ namespace AeroGH.Engines.OpenFoam
 
         private static string BuildPField(IReadOnlyList<PatchInfo> patches, bool thermal)
         {
-            var sb = FieldHeader("volScalarField", "p", "(0 2 -2 0 0 0 0)");
+            var sb = FieldHeader("volScalarField", "p", "[0 2 -2 0 0 0 0]");
             sb.AppendLine("internalField   uniform 0;");
             sb.AppendLine("boundaryField");
             sb.AppendLine("{");
@@ -687,42 +856,34 @@ namespace AeroGH.Engines.OpenFoam
             return sb.ToString();
         }
 
-        private static string BuildKField(
-            IReadOnlyList<PatchInfo> patches,
-            IReadOnlyList<BoundaryCondition> bcs,
-            SolverConfig solver)
+        private static string BuildKField(IReadOnlyList<PatchInfo> patches, SolverConfig solver)
         {
-            var sb = FieldHeader("volScalarField", "k", "(0 2 -2 0 0 0 0)");
+            var sb = FieldHeader("volScalarField", "k", "[0 2 -2 0 0 0 0]");
             sb.AppendLine("internalField   uniform 0.1;");
             sb.AppendLine("boundaryField");
             sb.AppendLine("{");
             foreach (var patch in patches)
             {
-                var bc = bcs.FirstOrDefault(b => string.Equals(b.Name, patch.Name, StringComparison.OrdinalIgnoreCase));
                 sb.AppendLine($"    {patch.Name}");
                 sb.AppendLine("    {");
-                sb.AppendLine(PatchKEntry(patch, bc, solver));
+                sb.AppendLine(PatchKEntry(patch, patch.Condition, solver));
                 sb.AppendLine("    }");
             }
             sb.AppendLine("}");
             return sb.ToString();
         }
 
-        private static string BuildOmegaField(
-            IReadOnlyList<PatchInfo> patches,
-            IReadOnlyList<BoundaryCondition> bcs,
-            SolverConfig solver)
+        private static string BuildOmegaField(IReadOnlyList<PatchInfo> patches, SolverConfig solver)
         {
-            var sb = FieldHeader("volScalarField", "omega", "(0 0 -1 0 0 0 0)");
+            var sb = FieldHeader("volScalarField", "omega", "[0 0 -1 0 0 0 0]");
             sb.AppendLine("internalField   uniform 1;");
             sb.AppendLine("boundaryField");
             sb.AppendLine("{");
             foreach (var patch in patches)
             {
-                var bc = bcs.FirstOrDefault(b => string.Equals(b.Name, patch.Name, StringComparison.OrdinalIgnoreCase));
                 sb.AppendLine($"    {patch.Name}");
                 sb.AppendLine("    {");
-                sb.AppendLine(PatchOmegaEntry(patch, bc, solver));
+                sb.AppendLine(PatchOmegaEntry(patch, patch.Condition, solver));
                 sb.AppendLine("    }");
             }
             sb.AppendLine("}");
@@ -731,7 +892,7 @@ namespace AeroGH.Engines.OpenFoam
 
         private static string BuildNutField(IReadOnlyList<PatchInfo> patches)
         {
-            var sb = FieldHeader("volScalarField", "nut", "(0 2 -1 0 0 0 0)");
+            var sb = FieldHeader("volScalarField", "nut", "[0 2 -1 0 0 0 0]");
             sb.AppendLine("internalField   uniform 0;");
             sb.AppendLine("boundaryField");
             sb.AppendLine("{");
@@ -746,21 +907,17 @@ namespace AeroGH.Engines.OpenFoam
             return sb.ToString();
         }
 
-        private static string BuildTField(
-            IReadOnlyList<PatchInfo> patches,
-            IReadOnlyList<BoundaryCondition> bcs,
-            SolverConfig solver)
+        private static string BuildTField(IReadOnlyList<PatchInfo> patches, SolverConfig solver)
         {
-            var sb = FieldHeader("volScalarField", "T", "(0 0 0 1 0 0 0)");
+            var sb = FieldHeader("volScalarField", "T", "[0 0 0 1 0 0 0]");
             sb.AppendLine($"internalField   uniform {F(solver.ReferenceTemperature)};");
             sb.AppendLine("boundaryField");
             sb.AppendLine("{");
             foreach (var patch in patches)
             {
-                var bc = bcs.FirstOrDefault(b => string.Equals(b.Name, patch.Name, StringComparison.OrdinalIgnoreCase));
                 sb.AppendLine($"    {patch.Name}");
                 sb.AppendLine("    {");
-                sb.AppendLine(PatchTEntry(patch, bc, solver));
+                sb.AppendLine(PatchTEntry(patch, patch.Condition, solver));
                 sb.AppendLine("    }");
             }
             sb.AppendLine("}");
@@ -810,16 +967,20 @@ namespace AeroGH.Engines.OpenFoam
                 return "type            noSlip;";
             if (patch.IsSymmetry)
                 return "type            symmetry;";
+            if (patch.IsSlip)
+                return "type            slip;";
+            if (patch.IsOutlet)
+                return "type            pressureInletOutletVelocity;\n        value           uniform (0 0 0);";
 
             return "type            zeroGradient;";
         }
 
         private static string PatchPEntry(PatchInfo patch)
         {
-            if (patch.IsInlet)
-                return "type            zeroGradient;";
             if (patch.IsOutlet)
                 return "type            fixedValue;\n        value           uniform 0;";
+            if (patch.IsSlip)
+                return "type            slip;";
             return "type            zeroGradient;";
         }
 
@@ -831,17 +992,25 @@ namespace AeroGH.Engines.OpenFoam
                 return $"type            fixedValue;\n        value           uniform {F(EstimateK(bc))};";
             if (patch.IsWall || patch.IsGround)
                 return "type            kqRWallFunction;\n        value           uniform 0.1;";
+            if (patch.IsSlip)
+                return "type            slip;";
+            if (patch.IsOutlet)
+                return "type            inletOutlet;\n        inletValue      uniform 0.1;\n        value           uniform 0.1;";
             return "type            zeroGradient;";
         }
 
         private static string PatchOmegaEntry(PatchInfo patch, BoundaryCondition bc, SolverConfig solver)
         {
             if (bc?.Kind == BoundaryKind.AblInflow)
-                return AblInletOmega(bc);
+                return AblInletOmega(bc, solver);
             if (patch.IsInlet && bc?.Kind == BoundaryKind.UniformInflow)
-                return $"type            fixedValue;\n        value           uniform {F(EstimateOmega(bc))};";
+                return $"type            fixedValue;\n        value           uniform {F(EstimateOmega(bc, solver))};";
             if (patch.IsWall || patch.IsGround)
                 return "type            omegaWallFunction;\n        value           uniform 1;";
+            if (patch.IsSlip)
+                return "type            slip;";
+            if (patch.IsOutlet)
+                return "type            inletOutlet;\n        inletValue      uniform 1;\n        value           uniform 1;";
             return "type            zeroGradient;";
         }
 
@@ -849,6 +1018,8 @@ namespace AeroGH.Engines.OpenFoam
         {
             if (patch.IsWall || patch.IsGround)
                 return "type            nutkWallFunction;\n        value           uniform 0;";
+            if (patch.IsSlip)
+                return "type            slip;";
             return "type            calculated;\n        value           uniform 0;";
         }
 
@@ -896,50 +1067,35 @@ namespace AeroGH.Engines.OpenFoam
                    $"        value           uniform {F(EstimateK(bc))};";
         }
 
-        private static string AblInletOmega(BoundaryCondition bc)
+        private static string AblInletOmega(BoundaryCondition bc, SolverConfig solver)
         {
             return "type            atmBoundaryLayerInletOmega;\n" +
                    $"        Uref            {F(bc.ReferenceSpeed)};\n" +
                    $"        Zref            {F(bc.ReferenceHeight)};\n" +
                    $"        z0              uniform {F(bc.RoughnessZ0)};\n" +
-                   $"        value           uniform {F(EstimateOmega(bc))};";
+                   $"        value           uniform {F(EstimateOmega(bc, solver))};";
         }
 
-        private static Vector3d FlowDirection(BoundaryCondition bc)
-        {
-            if (bc.Direction.HasValue && bc.Direction.Value.Length > 1e-9)
-                return bc.Direction.Value;
-            return MeteorologicalDirectionVector(bc.DirectionDegrees);
-        }
+        private static Vector3d FlowDirection(BoundaryCondition bc) => BoundaryResolver.FlowDirection(bc);
 
-        private static Vector3d InletVelocity(BoundaryCondition bc)
-        {
-            var dir = FlowDirection(bc);
-            dir.Unitize();
-            return dir * bc.ReferenceSpeed;
-        }
+        private static Vector3d InletVelocity(BoundaryCondition bc) => BoundaryResolver.InletVelocity(bc);
 
-        private static Vector3d MeteorologicalDirectionVector(double directionDegrees)
-        {
-            var rad = directionDegrees * Math.PI / 180.0;
-            return new Vector3d(-Math.Sin(rad), -Math.Cos(rad), 0);
-        }
+        private static double EstimateK(BoundaryCondition bc) => AblProfile.TurbulentKineticEnergy(bc);
 
-        private static double EstimateK(BoundaryCondition bc)
-        {
-            var u = Math.Max(bc.ReferenceSpeed, 0.1);
-            var z = Math.Max(bc.ReferenceHeight, 1.0);
-            var z0 = Math.Max(bc.RoughnessZ0, 1e-4);
-            var uStar = 0.4 * u / Math.Log(z / z0);
-            return 1.5 * uStar * uStar;
-        }
-
-        private static double EstimateOmega(BoundaryCondition bc)
+        private static double EstimateOmega(BoundaryCondition bc, SolverConfig solver)
         {
             var k = EstimateK(bc);
-            var nu = OpenFoamDefaults.AirKinematicViscosity;
-            return Math.Sqrt(k) / (0.09 * nu);
+            return Math.Sqrt(k) / (0.09 * Viscosity(solver));
         }
+
+        /// <summary>
+        /// The kinematic viscosity the case runs at. Falls back to air so a setup assembled
+        /// before the fluid became configurable still writes the value it always did.
+        /// </summary>
+        private static double Viscosity(SolverConfig solver)
+            => solver != null && solver.KinematicViscosity > 0
+                ? solver.KinematicViscosity
+                : OpenFoamDefaults.AirKinematicViscosity;
 
         internal sealed class PatchInfo
         {
@@ -949,75 +1105,172 @@ namespace AeroGH.Engines.OpenFoam
             public bool IsWall { get; set; }
             public bool IsGround { get; set; }
             public bool IsSymmetry { get; set; }
+            public bool IsSlip { get; set; }
+
+            /// <summary>The user boundary condition driving this patch, if any.</summary>
+            public BoundaryCondition Condition { get; set; }
         }
 
+        /// <summary>
+        /// Every entry in <c>constant/polyMesh/boundary</c> must appear in each 0/ field, so the
+        /// patch map is driven by the mesh that <see cref="WriteBlockMeshDict"/> and snappyHexMesh
+        /// actually produce (xMin/xMax/yMin/yMax/zMin/zMax plus the snapped geometry surface),
+        /// not by the names of the supplied boundary conditions.
+        ///
+        /// Which condition belongs on which region is decided by <see cref="BoundaryResolver"/>,
+        /// because that is physics every engine has to agree on. All that happens here is the
+        /// translation from a neutral region to a blockMesh patch name and the patch flags the
+        /// field writers switch on. Regions the user placed on their own surfaces have no
+        /// blockMesh patch to land on and are reported instead of silently dropped.
+        /// </summary>
         private static List<PatchInfo> BuildPatchMap(IReadOnlyList<BoundaryCondition> bcs, AeroDomain domain)
+            => MapPatches(BoundaryResolver.Resolve(domain, bcs));
+
+        private static List<PatchInfo> MapPatches(BoundaryLayout layout)
         {
             var list = new List<PatchInfo>();
-            var index = 0;
-            foreach (var bc in bcs ?? Enumerable.Empty<BoundaryCondition>())
-            {
-                var name = SanitizePatchName(string.IsNullOrWhiteSpace(bc.Name) ? $"{bc.Kind}_{index++}" : bc.Name);
-                list.Add(new PatchInfo
-                {
-                    Name = name,
-                    IsInlet = bc.Kind == BoundaryKind.AblInflow || bc.Kind == BoundaryKind.UniformInflow,
-                    IsOutlet = bc.Kind == BoundaryKind.Outlet || bc.Kind == BoundaryKind.Opening,
-                    IsWall = bc.Kind == BoundaryKind.Wall,
-                    IsGround = bc.Kind == BoundaryKind.Ground,
-                    IsSymmetry = bc.Kind == BoundaryKind.Symmetry,
-                });
-            }
 
-            if (list.Count == 0)
+            foreach (var resolved in layout.Regions)
             {
-                list.AddRange(new[]
+                var region = resolved.Region;
+                if (region == null) continue;
+
+                switch (region.Kind)
                 {
-                    new PatchInfo { Name = "inlet", IsInlet = true },
-                    new PatchInfo { Name = "outlet", IsOutlet = true },
-                    new PatchInfo { Name = "ground", IsGround = true, IsWall = true },
-                    new PatchInfo { Name = "top", IsOutlet = false },
-                    new PatchInfo { Name = "sides", IsWall = true },
-                });
+                    case RegionKind.InflowFace:
+                        list.Add(new PatchInfo
+                        {
+                            Name = PatchName(region.Face),
+                            IsInlet = true,
+                            Condition = resolved.Source,
+                        });
+                        break;
+
+                    case RegionKind.OutflowFace:
+                        list.Add(new PatchInfo
+                        {
+                            Name = PatchName(region.Face),
+                            IsOutlet = true,
+                            Condition = resolved.Source,
+                        });
+                        break;
+
+                    case RegionKind.LateralFace:
+                    case RegionKind.TopFace:
+                        list.Add(new PatchInfo
+                        {
+                            Name = PatchName(region.Face),
+                            IsSlip = true,
+                            Condition = resolved.Source,
+                        });
+                        break;
+
+                    case RegionKind.Ground:
+                        list.Add(new PatchInfo
+                        {
+                            Name = PatchName(region.Face),
+                            IsWall = true,
+                            IsGround = true,
+                            Condition = resolved.Source,
+                        });
+                        break;
+
+                    case RegionKind.GeometrySurface:
+                        list.Add(new PatchInfo
+                        {
+                            Name = OpenFoamDefaults.GeometrySurfaceName,
+                            IsWall = true,
+                            Condition = resolved.Source,
+                        });
+                        break;
+
+                    default:
+                        // snappyHexMesh merges every immersed surface into one patch, so a
+                        // condition attached to a user surface has nowhere of its own to go.
+                        layout.Unplaced.Add(
+                            $"{resolved.Role} boundary '{resolved.Source?.Name ?? "unnamed"}' was not applied: " +
+                            "OpenFOAM merges immersed geometry into a single patch.");
+                        break;
+                }
             }
 
             return list;
         }
 
-        private static double ResolveBaseCellSize(MeshSpec spec)
+        private static string PatchName(DomainFace? face)
         {
-            if (spec.BaseCellSize > 0)
-                return spec.BaseCellSize;
-
-            var b = spec.Domain?.Bounds ?? BoundingBox.Unset;
-            var diag = b.IsValid ? b.Diagonal.Length : 100.0;
-            var preset = (spec.QualityPreset ?? "balanced").ToLowerInvariant();
-            switch (preset)
+            switch (face)
             {
-                case "draft": return Math.Max(diag / 40.0, 0.5);
-                case "fine": return Math.Max(diag / 120.0, 0.1);
-                default: return Math.Max(diag / 80.0, 0.25);
+                case DomainFace.XMin: return "xMin";
+                case DomainFace.XMax: return "xMax";
+                case DomainFace.YMin: return "yMin";
+                case DomainFace.YMax: return "yMax";
+                case DomainFace.ZMin: return "zMin";
+                case DomainFace.ZMax: return "zMax";
+                default: return OpenFoamDefaults.GeometrySurfaceName;
             }
         }
 
-        private static (int min, int max) QualitySurfaceLevels(string preset)
+        private static double ResolveBaseCellSize(MeshSpec spec) => spec.ResolveBaseCellSize();
+
+        private static (int min, int max) QualitySurfaceLevels(MeshSpec spec)
         {
-            switch ((preset ?? "balanced").ToLowerInvariant())
-            {
-                case "draft": return (1, 2);
-                case "fine": return (3, 5);
-                default: return (2, 3);
-            }
+            var level = spec.ResolveSurfaceLevel();
+            return (Math.Max(0, level - 1), level);
         }
 
-        private static Point3d LocationInMesh(BoundingBox b)
+        /// <summary>
+        /// A point in the fluid, just above the floor and clear of the buildings. It must be
+        /// inside the rotated tunnel, not inside its world bounding box, or snappyHexMesh
+        /// keeps the wrong side of the geometry.
+        /// </summary>
+        private static Point3d LocationInMesh(AeroDomain domain)
         {
+            if (domain != null && domain.IsOriented)
+            {
+                var f = domain.Frame.Value;
+                var x = domain.LocalExtents[0];
+                var y = domain.LocalExtents[1];
+                var z = domain.LocalExtents[2];
+
+                // Halfway along the upstream clearance: guaranteed fluid, because the
+                // buildings start where that clearance ends. Anywhere the geometry might
+                // reach — including the middle of the domain — risks seeding snappyHexMesh
+                // inside a building, in which case it keeps the inside and silently returns
+                // a mesh with no tunnel walls at all.
+                var upstreamEnd = GeometryStartAlongFlow(domain, f, x);
+                var seedX = (x.T0 + upstreamEnd) * 0.5;
+
+                return f.PointAt(seedX, y.Mid, z.T0 + z.Length * 0.05);
+            }
+
+            var b = domain?.Bounds ?? BoundingBox.Unset;
             if (!b.IsValid)
                 return new Point3d(0, 0, 0);
 
             var c = b.Center;
             c.Z = b.Min.Z + (b.Max.Z - b.Min.Z) * 0.05;
             return c;
+        }
+
+        /// <summary>
+        /// Frame-X coordinate where the geometry envelope begins. Falls back to a tenth of
+        /// the way in from the inlet when the domain does not know its geometry.
+        /// </summary>
+        private static double GeometryStartAlongFlow(AeroDomain domain, Plane frame, Interval x)
+        {
+            var g = domain.GeometryBounds;
+            if (!g.IsValid)
+                return x.T0 + x.Length * 0.1;
+
+            var min = double.MaxValue;
+            foreach (var corner in g.GetCorners())
+            {
+                var along = GeometryMath.ProjectOntoAxis(corner, frame.Origin, frame.XAxis);
+                if (along < min) min = along;
+            }
+
+            return min > x.T0 ? min : x.T0 + x.Length * 0.1;
         }
 
         private static BoundingBox RegionBounds(RefinementRegion region)

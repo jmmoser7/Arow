@@ -23,20 +23,24 @@ namespace AeroGH.Components.Geometry
                                InputTier.Optional, GH_ParamAccess.list);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterAeroOutputs(AeroOutputs outputs)
         {
-            pManager.AddNumberParameter("Blockage Ratio", "Bkg", "Frontal blockage ratio.", GH_ParamAccess.item);
-            pManager.AddNumberParameter("Clearances", "Clr", "Upstream, downstream, lateral, and top clearances (model units).",
-                                        GH_ParamAccess.list);
-            pManager.AddTextParameter("Warnings", "W", "Advisories.", GH_ParamAccess.list);
+            outputs.AddText("Warnings", "W", "Advisories.", InputTier.Primary, GH_ParamAccess.list);
+            outputs.AddNumber("Blockage Ratio", "Bkg", "Frontal blockage ratio.", InputTier.Optional);
+            outputs.AddNumber("Clearances", "Clr",
+                              "Upstream, downstream, lateral and top clearances, in model units.",
+                              InputTier.Optional, GH_ParamAccess.list);
         }
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Domain"))
+                return;
+
             GH_AeroDomain domGoo = null;
             if (!GetData(da, "Domain", ref domGoo) || domGoo?.Value == null)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Domain input is required.");
+                ReportUnusableInput("Domain", "Domain could not be read. Connect a Wind Domain component.");
                 return;
             }
 
@@ -48,9 +52,11 @@ namespace AeroGH.Components.Geometry
             if (GeometryHelpers.TryCollectGeometry(da, this, "Geometry", geometry))
                 geomBounds = GeometryHelpers.CombinedBounds(geometry);
 
-            var buildingHeight = geomBounds.IsValid
-                ? Math.Max(geomBounds.Max.Z - domain.GroundPlane.Origin.Z, Rhino.RhinoMath.SqrtEpsilon)
-                : Math.Max(domain.Bounds.Max.Z - domain.Bounds.Min.Z, Rhino.RhinoMath.SqrtEpsilon);
+            var buildingHeight = domain.BuildingHeight > 0
+                ? domain.BuildingHeight
+                : geomBounds.IsValid
+                    ? Math.Max(geomBounds.Max.Z - domain.GroundPlane.Origin.Z, Rhino.RhinoMath.SqrtEpsilon)
+                    : Math.Max(domain.Bounds.Max.Z - domain.Bounds.Min.Z, Rhino.RhinoMath.SqrtEpsilon);
 
             var clearances = ComputeClearances(domain, geomBounds, buildingHeight);
 
@@ -71,16 +77,22 @@ namespace AeroGH.Components.Geometry
 
             GeometryHelpers.AppendBlockageWarning(blockage, warnings);
             if (geomBounds.IsValid)
+            {
                 GeometryHelpers.AppendOriginWarning(geomBounds, warnings);
+                GeometryHelpers.AppendEnclosureWarning(domain.Bounds, geomBounds, warnings);
+                if (!GeometryHelpers.BoundsContain(domain.Bounds, geomBounds))
+                    AddRuntimeMessage(GH_RuntimeMessageLevel.Error,
+                        "Domain does not enclose input geometry.");
+            }
 
             ValidateClearances(clearances, buildingHeight, domain.PaddingFactors, warnings);
 
             AddRuntimeMessage(GH_RuntimeMessageLevel.Remark,
                 "Domain Inspector: check clearances and blockage before meshing.");
 
-            da.SetData(0, blockage);
-            da.SetDataList(1, clearances);
-            da.SetDataList(2, warnings);
+            SetData(da, "Blockage Ratio", blockage);
+            SetDataList(da, "Clearances", clearances);
+            SetDataList(da, "Warnings", warnings);
         }
 
         private static List<double> ComputeClearances(AeroDomain domain, BoundingBox geomBounds, double buildingHeight)
@@ -127,6 +139,11 @@ namespace AeroGH.Components.Geometry
 
         private static Vector3d InferFlowDirection(AeroDomain domain)
         {
+            // A domain built by the box component knows its own wind frame. Guessing from
+            // the longest brep edge is only a fallback for domains that predate the frame.
+            if (domain.IsOriented)
+                return domain.Frame.Value.XAxis;
+
             if (domain.Boundary != null)
             {
                 var edges = domain.Boundary.Edges;
@@ -163,9 +180,17 @@ namespace AeroGH.Components.Geometry
             if (clearances == null || clearances.Count < 4 || buildingHeight <= 0) return;
 
             var names = new[] { "upstream", "downstream", "lateral", "top" };
-            var recommended = paddingFactors != null && paddingFactors.Length >= 4
-                ? paddingFactors
-                : new[] { 3.0, 15.0, 5.0, 5.0 };
+
+            // The domain records six factors (upstream, downstream, left, right, top, below);
+            // clearances are measured on four axes, with the tightest of the two sides used
+            // for "lateral".
+            double[] recommended;
+            if (paddingFactors != null && paddingFactors.Length >= 6)
+                recommended = new[] { paddingFactors[0], paddingFactors[1], Math.Min(paddingFactors[2], paddingFactors[3]), paddingFactors[4] };
+            else if (paddingFactors != null && paddingFactors.Length >= 4)
+                recommended = paddingFactors;
+            else
+                recommended = new[] { 5.0, 15.0, 5.0, 5.0 };
 
             for (var i = 0; i < 4; i++)
             {
@@ -175,7 +200,7 @@ namespace AeroGH.Components.Geometry
             }
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("DomInspect");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.DomainInspector);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

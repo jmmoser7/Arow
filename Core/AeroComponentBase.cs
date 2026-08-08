@@ -20,7 +20,9 @@ namespace AeroGH.Core
     public abstract class AeroComponentBase : GH_Component, IGH_VariableParameterComponent
     {
         private AeroInputs _inputs;
+        private AeroOutputs _outputs;
         private readonly HashSet<string> _visibleOptional = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _visibleOptionalOutputs = new HashSet<string>(StringComparer.Ordinal);
 
         protected AeroComponentBase(string name, string nickname, string description, string subCategory)
             : base(name, nickname, description, AeroCategories.Tab, subCategory)
@@ -41,10 +43,32 @@ namespace AeroGH.Core
             }
         }
 
+        /// <summary>Cached declared outputs (built once). Empty unless the component opts in.</summary>
+        protected AeroOutputs Outputs
+        {
+            get
+            {
+                if (_outputs == null)
+                {
+                    _outputs = new AeroOutputs();
+                    RegisterAeroOutputs(_outputs);
+                }
+                return _outputs;
+            }
+        }
+
         // ---- Subclass contract --------------------------------------------
 
         /// <summary>Declare inputs (Primary shown by default, Optional hidden behind the menu).</summary>
         protected abstract void RegisterAeroInputs(AeroInputs inputs);
+
+        /// <summary>
+        /// Declare outputs with the same Primary/Optional disclosure as inputs. Components
+        /// that override this must not also override <see cref="RegisterOutputParams"/>,
+        /// and must publish results with the by-name <c>SetData</c> helpers, because a
+        /// hidden output shifts every index after it.
+        /// </summary>
+        protected virtual void RegisterAeroOutputs(AeroOutputs outputs) { }
 
         /// <summary>The actual work. Use the GetData/GetDataList helpers for by-name access.</summary>
         protected abstract void AeroSolveInstance(IGH_DataAccess da);
@@ -60,8 +84,18 @@ namespace AeroGH.Core
             }
         }
 
+        protected override void RegisterOutputParams(GH_OutputParamManager pManager)
+        {
+            foreach (var def in Outputs.Defs)
+            {
+                if (IsVisible(def))
+                    pManager.AddParameter(def.Factory());
+            }
+        }
+
         protected override void SolveInstance(IGH_DataAccess DA)
         {
+            _awaitingInputs.Clear();
             try
             {
                 AeroSolveInstance(DA);
@@ -71,6 +105,8 @@ namespace AeroGH.Core
                 var err = AeroDiagnostics.Translate(ex);
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Error, err.ToString());
             }
+
+            ApplyAwaitingInputMessage();
         }
 
         // ---- By-name data access (safe across hidden inputs) --------------
@@ -89,11 +125,78 @@ namespace AeroGH.Core
             return i >= 0 && da.GetDataList(i, list);
         }
 
+        public int OutputIndex(string name) => Params.IndexOfOutputParam(name);
+
+        /// <summary>
+        /// Publish a result by output name. Returns false when the output is currently
+        /// collapsed, which is not a problem: the caller simply has nowhere to put it.
+        /// </summary>
+        public bool SetData(IGH_DataAccess da, string name, object value)
+        {
+            var i = OutputIndex(name);
+            return i >= 0 && da.SetData(i, value);
+        }
+
+        public bool SetDataList(IGH_DataAccess da, string name, System.Collections.IEnumerable values)
+        {
+            var i = OutputIndex(name);
+            return i >= 0 && da.SetDataList(i, values);
+        }
+
         /// <summary>True if the named optional input is currently connected (has sources).</summary>
         public bool InputHasData(string name)
         {
             var i = InputIndex(name);
             return i >= 0 && Params.Input[i].SourceCount > 0;
+        }
+
+        // ---- Unwired inputs are a state, not an error ---------------------
+
+        private readonly List<string> _awaitingInputs = new List<string>();
+
+        /// <summary>
+        /// True when the named input can supply data: it is wired to something, or it
+        /// carries data the user typed or a default the component set.
+        /// </summary>
+        public bool InputIsSupplied(string name)
+        {
+            var i = InputIndex(name);
+            if (i < 0) return false;
+            var p = Params.Input[i];
+            return p.SourceCount > 0 || p.VolatileDataCount > 0;
+        }
+
+        /// <summary>True while at least one required input is still unwired.</summary>
+        public bool IsAwaitingInput => _awaitingInputs.Count > 0;
+
+        /// <summary>
+        /// Gate a required input. Returns false when the input has nothing to give, and in
+        /// that case reports a problem only if the user actually supplied something the
+        /// component could not use. An unwired input just labels the capsule.
+        /// </summary>
+        public bool RequireInput(string name, string unreadableMessage = null)
+        {
+            if (InputIsSupplied(name))
+                return true;
+
+            if (!_awaitingInputs.Contains(name))
+                _awaitingInputs.Add(name);
+            return false;
+        }
+
+        /// <summary>
+        /// Call after <see cref="RequireInput"/> passed but the value still could not be read.
+        /// This is a genuine error: data arrived and the component rejected it.
+        /// </summary>
+        public void ReportUnusableInput(string name, string detail = null)
+            => AddRuntimeMessage(GH_RuntimeMessageLevel.Error,
+                detail ?? $"'{name}' was supplied but could not be read as the expected type.");
+
+        /// <summary>Labels the capsule with what the component is still waiting for.</summary>
+        protected void ApplyAwaitingInputMessage()
+        {
+            if (_awaitingInputs.Count > 0)
+                Message = "needs " + string.Join(", ", _awaitingInputs);
         }
 
         // ---- Stub helper (used by scaffolded, not-yet-implemented components) ----
@@ -170,6 +273,72 @@ namespace AeroGH.Core
                 ShowOptional(name);
         }
 
+        // ---- Collapsible outputs ------------------------------------------
+
+        private bool IsVisible(AeroOutputDef def)
+            => def.IsPrimary || _visibleOptionalOutputs.Contains(def.Name);
+
+        private AeroOutputDef FindOutputDef(string name)
+            => Outputs.Defs.FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.Ordinal));
+
+        private int DesiredOutputIndex(string name)
+        {
+            var index = 0;
+            foreach (var def in Outputs.Defs)
+            {
+                if (string.Equals(def.Name, name, StringComparison.Ordinal))
+                    break;
+                if (IsVisible(def))
+                    index++;
+            }
+            return index;
+        }
+
+        private void ShowOptionalOutput(string name)
+        {
+            if (Params.IndexOfOutputParam(name) >= 0) return;
+            var def = FindOutputDef(name);
+            if (def == null || def.IsPrimary) return;
+
+            _visibleOptionalOutputs.Add(name);
+            Params.RegisterOutputParam(def.Factory(), DesiredOutputIndex(name));
+            Params.OnParametersChanged();
+            VariableParameterMaintenance();
+            ExpireSolution(true);
+        }
+
+        private void HideOptionalOutput(string name)
+        {
+            var i = Params.IndexOfOutputParam(name);
+            if (i < 0)
+            {
+                _visibleOptionalOutputs.Remove(name);
+                return;
+            }
+
+            var param = Params.Output[i];
+            if (param.Recipients.Count > 0)
+            {
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
+                    $"Disconnect '{name}' before hiding it.");
+                return;
+            }
+
+            _visibleOptionalOutputs.Remove(name);
+            Params.UnregisterOutputParameter(param);
+            Params.OnParametersChanged();
+            VariableParameterMaintenance();
+            ExpireSolution(true);
+        }
+
+        private void ToggleOptionalOutput(string name)
+        {
+            if (Params.IndexOfOutputParam(name) >= 0)
+                HideOptionalOutput(name);
+            else
+                ShowOptionalOutput(name);
+        }
+
         // ---- Right-click menu ---------------------------------------------
 
         public override void AppendAdditionalMenuItems(ToolStripDropDown menu)
@@ -177,30 +346,60 @@ namespace AeroGH.Core
             base.AppendAdditionalMenuItems(menu);
 
             var optional = Inputs.Defs.Where(d => !d.IsPrimary).ToList();
-            if (optional.Count == 0) return;
+            var optionalOutputs = Outputs.Defs.Where(d => !d.IsPrimary).ToList();
+            if (optional.Count == 0 && optionalOutputs.Count == 0) return;
 
             Menu_AppendSeparator(menu);
-            var root = Menu_AppendItem(menu, "Show inputs");
 
-            foreach (var def in optional)
+            if (optional.Count > 0)
             {
-                var visible = Params.IndexOfInputParam(def.Name) >= 0;
-                var capturedName = def.Name;
-                Menu_AppendItem(root.DropDown, def.Name, (s, e) => ToggleOptional(capturedName), true, visible);
+                var root = Menu_AppendItem(menu, "Show inputs");
+
+                foreach (var def in optional)
+                {
+                    var visible = Params.IndexOfInputParam(def.Name) >= 0;
+                    var capturedName = def.Name;
+                    Menu_AppendItem(root.DropDown, def.Name, (s, e) => ToggleOptional(capturedName), true, visible);
+                }
+
+                Menu_AppendSeparator(root.DropDown);
+                Menu_AppendItem(root.DropDown, "Show all", (s, e) =>
+                {
+                    foreach (var def in optional)
+                        if (Params.IndexOfInputParam(def.Name) < 0)
+                            ShowOptional(def.Name);
+                });
+                Menu_AppendItem(root.DropDown, "Hide all (unconnected)", (s, e) =>
+                {
+                    foreach (var def in optional)
+                        HideOptional(def.Name);
+                });
             }
 
-            Menu_AppendSeparator(root.DropDown);
-            Menu_AppendItem(root.DropDown, "Show all", (s, e) =>
+            if (optionalOutputs.Count > 0)
             {
-                foreach (var def in optional)
-                    if (Params.IndexOfInputParam(def.Name) < 0)
-                        ShowOptional(def.Name);
-            });
-            Menu_AppendItem(root.DropDown, "Hide all (unconnected)", (s, e) =>
-            {
-                foreach (var def in optional)
-                    HideOptional(def.Name);
-            });
+                var root = Menu_AppendItem(menu, "Show outputs");
+
+                foreach (var def in optionalOutputs)
+                {
+                    var visible = Params.IndexOfOutputParam(def.Name) >= 0;
+                    var capturedName = def.Name;
+                    Menu_AppendItem(root.DropDown, def.Name, (s, e) => ToggleOptionalOutput(capturedName), true, visible);
+                }
+
+                Menu_AppendSeparator(root.DropDown);
+                Menu_AppendItem(root.DropDown, "Show all", (s, e) =>
+                {
+                    foreach (var def in optionalOutputs)
+                        if (Params.IndexOfOutputParam(def.Name) < 0)
+                            ShowOptionalOutput(def.Name);
+                });
+                Menu_AppendItem(root.DropDown, "Hide all (unconnected)", (s, e) =>
+                {
+                    foreach (var def in optionalOutputs)
+                        HideOptionalOutput(def.Name);
+                });
+            }
         }
 
         // ---- IGH_VariableParameterComponent (menu-driven, not ZUI +/-) ----
@@ -226,7 +425,18 @@ namespace AeroGH.Core
                 p.NickName = def.NickName;
                 p.Description = def.Description;
                 p.Access = def.Access;
-                p.Optional = def.Tier == InputTier.Optional;
+                p.Optional = true;
+            }
+
+            foreach (var def in Outputs.Defs)
+            {
+                var i = Params.IndexOfOutputParam(def.Name);
+                if (i < 0) continue;
+                var p = Params.Output[i];
+                p.Name = def.Name;
+                p.NickName = def.NickName;
+                p.Description = def.Description;
+                p.Access = def.Access;
             }
         }
 
@@ -235,6 +445,7 @@ namespace AeroGH.Core
         public override bool Write(GH_IWriter writer)
         {
             writer.SetString("AeroVisibleOptional", string.Join("|", _visibleOptional));
+            writer.SetString("AeroVisibleOptionalOutputs", string.Join("|", _visibleOptionalOutputs));
             return base.Write(writer);
         }
 
@@ -260,6 +471,24 @@ namespace AeroGH.Core
                     var def = FindDef(name);
                     if (def != null && !def.IsPrimary)
                         Params.RegisterInputParam(def.Factory(), DesiredInputIndex(name));
+                }
+            }
+
+            _visibleOptionalOutputs.Clear();
+            if (reader.ItemExists("AeroVisibleOptionalOutputs"))
+            {
+                var raw = reader.GetString("AeroVisibleOptionalOutputs") ?? string.Empty;
+                foreach (var name in raw.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                    _visibleOptionalOutputs.Add(name);
+            }
+
+            foreach (var name in _visibleOptionalOutputs.ToList())
+            {
+                if (Params.IndexOfOutputParam(name) < 0)
+                {
+                    var def = FindOutputDef(name);
+                    if (def != null && !def.IsPrimary)
+                        Params.RegisterOutputParam(def.Factory(), DesiredOutputIndex(name));
                 }
             }
 

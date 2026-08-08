@@ -35,6 +35,13 @@
     <None Include="ScriptParasiteForDebugging\**\*" />
     <None Include="Tests\**\*" />
   </ItemGroup>
+
+  <!-- 24×24 Grasshopper ribbon icons (filename = component NickName) -->
+  <ItemGroup>
+    <EmbeddedResource Include="Components\IconsIndividual_25\*.png">
+      <LogicalName>AeroGH.Icons.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
   
   <!-- For Windows only builds -->
   <PropertyGroup Condition="$(TargetFramework.Contains('-windows')) or $(TargetFramework.StartsWith('net4'))">

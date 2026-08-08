@@ -28,10 +28,13 @@ namespace AeroGH.Components.Meshing
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Mesh"))
+                return;
+
             GH_MeshHandle meshGoo = null;
             if (!GetData(da, "Mesh", ref meshGoo) || meshGoo?.Value == null)
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Mesh input is required.");
+                ReportUnusableInput("Mesh", "Mesh could not be read. Connect the Mesh output of Auto Mesh.");
                 return;
             }
 
@@ -58,7 +61,7 @@ namespace AeroGH.Components.Meshing
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "Mesh failed quality checks.");
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("MeshQC");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.MeshQualityCheck);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

@@ -29,10 +29,13 @@ namespace AeroGH.Components.Utilities
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
         {
+            if (!RequireInput("Project Directory"))
+                return;
+
             string projectDir = null;
             if (!GetData(da, "Project Directory", ref projectDir) || string.IsNullOrWhiteSpace(projectDir))
             {
-                AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Project Directory is required.");
+                ReportUnusableInput("Project Directory", "Project Directory was empty.");
                 return;
             }
 
@@ -89,7 +92,7 @@ namespace AeroGH.Components.Utilities
             da.SetData(1, status);
         }
 
-        protected override System.Drawing.Bitmap Icon => null;
+        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Cases");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.CaseManager);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

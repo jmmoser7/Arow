@@ -1,4 +1,4 @@
-// Grasshopper Script Instance
+﻿// Grasshopper Script Instance
 #region Usings
 using System;
 using System.Collections;
@@ -81,6 +81,40 @@ public class Script_Instance : GH_ScriptInstance
     Check(name, ok, "actual=" + actual.ToString(CultureInfo.InvariantCulture)
       + " expected=" + expected.ToString(CultureInfo.InvariantCulture)
       + " tol=" + tol.ToString(CultureInfo.InvariantCulture));
+  }
+
+  /// <summary>The "type" keyword of one patch inside a 0/ field's boundaryField.</summary>
+  string PatchType(string field, string patch)
+  {
+    int at = field.IndexOf("\n    " + patch + "\n", StringComparison.Ordinal);
+    if (at < 0) return "(missing)";
+    int typeAt = field.IndexOf("type", at, StringComparison.Ordinal);
+    if (typeAt < 0) return "(no type)";
+    int end = field.IndexOf(';', typeAt);
+    if (end < 0) return "(unterminated)";
+    return field.Substring(typeAt + 4, end - typeAt - 4).Trim();
+  }
+
+  List<Point3d> ParseVertices(string blockMeshDict)
+  {
+    var pts = new List<Point3d>();
+    int open = blockMeshDict.IndexOf("vertices", StringComparison.Ordinal);
+    int close = open < 0 ? -1 : blockMeshDict.IndexOf(");", open, StringComparison.Ordinal);
+    if (open < 0 || close < 0) return pts;
+
+    foreach (var line in blockMeshDict.Substring(open, close - open).Split('\n'))
+    {
+      var t = line.Trim();
+      if (t.Length < 7 || t[0] != '(' || t[t.Length - 1] != ')') continue;
+      var parts = t.Substring(1, t.Length - 2).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+      if (parts.Length != 3) continue;
+      double x, y, z;
+      if (double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out x) &&
+          double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out y) &&
+          double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out z))
+        pts.Add(new Point3d(x, y, z));
+    }
+    return pts;
   }
 
   delegate void TestCase();
