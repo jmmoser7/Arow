@@ -27,6 +27,14 @@
   <ItemGroup>
     <PackageReference Include="Grasshopper" Version="8.0.23304.9001" ExcludeAssets="runtime" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- The FluidX3D bridge is C++ compiled by the user into their FluidX3D build, not
+         by this project. Embedding it keeps the .gha self-contained: the provider writes
+         the exact source revision it speaks to into every case folder. -->
+    <EmbeddedResource Include="Engines\FluidX3D\Resources\aerogh_setup.cpp"
+                      LogicalName="AeroGH.Engines.FluidX3D.Resources.aerogh_setup.cpp" />
+  </ItemGroup>
   
   <!-- For Windows only builds -->
   <PropertyGroup Condition="$(TargetFramework.Contains('-windows')) or $(TargetFramework.StartsWith('net4'))">

@@ -3,8 +3,9 @@
 AeroGH is a single self-contained Grasshopper assembly (`AeroGH.gha`) for early-stage urban
 and pedestrian CFD inside Rhino 8. Components on the canvas are engine-neutral: they only
 ever speak to the frozen `Core.Model` types and resolve a backend through `SolverRegistry`.
-OpenFOAM is currently the only registered `ISolverProvider`, and it is driven out-of-process
-through WSL or blueCFD-Core.
+Two `ISolverProvider` implementations are registered — OpenFOAM for steady RANS, driven
+through WSL or blueCFD-Core, and FluidX3D for GPU lattice-Boltzmann transient runs. Both
+are external processes; neither is bundled.
 
 ## Layers
 
@@ -29,17 +30,29 @@ flowchart TB
             model["Model types: AeroDomain, BoundaryCondition,<br/>MeshSpec, RefinementRegion, MeshHandle,<br/>SolverConfig, RunConfig, CaseHandle,<br/>FieldResult, Residuals"]
             infra["AeroCategories, GuidRegistry, AeroInputs,<br/>AeroDiagnostics, IProgressSink, ISolveMonitor"]
             iface["ISolverProvider + CaseSetup + SolverCapabilities"]
+            live["ITransientSolverProvider + ILiveFrameSink<br/>TransientOptions + TransientFrame"]
             reg["SolverRegistry"]
         end
 
         subgraph engines["AeroGH.Engines"]
-            prov["OpenFoamProvider"]
-            writer["OpenFoamDictionaryWriter"]
-            exporter["OpenFoamMeshExporter (STL)"]
-            runner["OpenFoamRunner"]
-            reader["OpenFoamFieldReader"]
-            translator["OpenFoamPathTranslator (Windows to WSL)"]
-            priority["OpenFoamAssemblyPriority (GH_AssemblyPriority)"]
+            subgraph ofeng["OpenFoam"]
+                prov["OpenFoamProvider"]
+                writer["OpenFoamDictionaryWriter"]
+                exporter["OpenFoamMeshExporter (STL)"]
+                runner["OpenFoamRunner"]
+                reader["OpenFoamFieldReader"]
+                translator["OpenFoamPathTranslator (Windows to WSL)"]
+            end
+            subgraph fxeng["FluidX3D"]
+                fxprov["FluidX3dProvider"]
+                fxwriter["FluidX3dCaseWriter (case.cfg)"]
+                fxplan["FluidX3dLatticePlan"]
+                fxgeom["FluidX3dGeometry (binary STL)"]
+                fxrunner["FluidX3dRunner (detect + probe)"]
+                fxcodec["FluidX3dFrameCodec (AFX1)"]
+                fxbridge["Resources/aerogh_setup.cpp<br/>(embedded C++ bridge)"]
+            end
+            priority["AssemblyPriority per engine (GH_AssemblyPriority)"]
         end
     end
 
@@ -47,7 +60,8 @@ flowchart TB
         wsl["WSL / Ubuntu"]
         blue["blueCFD-Core (MSYS)"]
         of["OpenFOAM CLI<br/>blockMesh, surfaceFeatureExtract,<br/>snappyHexMesh, checkMesh, simpleFoam"]
-        disk["Case directory on disk<br/>0/, constant/, system/, log files"]
+        fx["FluidX3D executable<br/>built by the user with the bridge"]
+        disk["Case directory on disk<br/>OpenFOAM: 0/, constant/, system/<br/>FluidX3D: case.cfg, geometry.stl, live/, export/"]
     end
 
     canvas --> base
@@ -57,6 +71,8 @@ flowchart TB
     base --> reg
     reg --> iface
     iface -.implemented by.-> prov
+    iface -.implemented by.-> fxprov
+    live -.implemented by.-> fxprov
     priority -.registers at load.-> reg
 
     prov --> writer
@@ -65,14 +81,26 @@ flowchart TB
     prov --> reader
     runner --> translator
 
+    fxprov --> fxwriter
+    fxprov --> fxplan
+    fxprov --> fxgeom
+    fxprov --> fxrunner
+    fxprov --> fxcodec
+    fxwriter --> fxbridge
+
     writer --> disk
     exporter --> disk
+    fxwriter --> disk
+    fxgeom --> disk
     runner --> wsl
     runner --> blue
     wsl --> of
     blue --> of
+    fxrunner --> fx
     of --> disk
+    fx --> disk
     disk --> reader
+    disk --> fxcodec
 ```
 
 ## Solve pipeline
@@ -101,7 +129,7 @@ flowchart LR
 
     subgraph p4["04 Solver"]
         cfg["SolverSettings<br/>RunSettings"]
-        run["WindSimulation (async)<br/>MultiDirection / Transient / Cloud (stubs)"]
+        run["WindSimulation (async)<br/>TransientSimulation (async, live)<br/>MultiDirection / Cloud (stubs)"]
     end
 
     subgraph p6["06 Results"]
@@ -123,6 +151,7 @@ flowchart LR
     cfg -->|"SolverConfig, RunConfig"| run
     run -->|CaseHandle solved| load
     run -->|Residuals| conv
+    run -->|"TransientFrame (live)"| vp["Rhino viewport"]
     load -->|FieldResult| viz
 ```
 
@@ -170,20 +199,94 @@ classDiagram
         +StudyType~array~ SupportedStudies
     }
 
+    class ITransientSolverProvider {
+        <<interface>>
+        +bool SupportsLivePreview
+        +void SolveTransient(CaseHandle, SolverConfig, RunConfig, TransientOptions, ILiveFrameSink, ISolveMonitor, CancellationToken)
+    }
+
+    class ILiveFrameSink {
+        <<interface>>
+        +bool WantsFrames
+        +void Publish(TransientFrame)
+    }
+
     class OpenFoamProvider
     class OpenLbProvider
     class FluidX3dProvider
     class FfdProvider
 
     ISolverProvider <|.. OpenFoamProvider : implemented
+    ISolverProvider <|.. FluidX3dProvider : implemented
+    ITransientSolverProvider <|.. FluidX3dProvider : implemented
     ISolverProvider <|.. OpenLbProvider : planned
-    ISolverProvider <|.. FluidX3dProvider : planned
     ISolverProvider <|.. FfdProvider : planned
 
+    ITransientSolverProvider ..> ILiveFrameSink : publishes to
     SolverRegistry o-- ISolverProvider
     ISolverProvider ..> CaseSetup : consumes
     ISolverProvider ..> SolverCapabilities : exposes
 ```
+
+`ITransientSolverProvider` is an optional capability rather than a second registry.
+Components resolve a provider the usual way and then test it for the interface, so an
+engine that cannot stream is skipped by feature test instead of being special-cased, and
+adding a streaming engine still means touching no component.
+
+## Live transient view
+
+`TransientSimulation` is the one place where a picture updates without Grasshopper
+recomputing. Expiring the component on every frame would re-solve everything downstream
+several times a second, so the frame path deliberately bypasses the solution:
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant C as TransientSimulationComponent
+    participant V as LiveFlowPreview (ILiveFrameSink)
+    participant P as FluidX3dProvider
+    participant X as FluidX3dRunner
+    participant FX as FluidX3D process
+    participant D as case/live/*.afx
+    participant R as Rhino viewport
+
+    U->>C: Solve = true
+    C->>V: Start (hook RhinoApp.Idle)
+    C->>P: WriteCase — case.cfg, geometry.stl, aerogh/setup.cpp
+    C->>P: SolveTransient(..., frames = V, token)
+    P->>X: launch with AEROGH_CASE set
+    X->>FX: child process
+    loop while solving
+        FX->>D: write frame_nnnnnn.afx (tmp + rename)
+        FX-->>X: AEROGH STEP step=… umax=…
+        X-->>P: status line
+        P->>D: read newest frame, delete stale ones
+        P->>V: Publish(TransientFrame)
+        Note over V: solver thread only parks the frame
+        R-->>V: idle tick
+        V->>V: rebuild section, advect tracers
+        V->>R: Views.Redraw()
+    end
+    U->>C: Solve = false (or cancel)
+    C->>X: token cancelled
+    X->>FX: write stop.txt, wait, then kill
+    FX->>D: export/final.afx
+    P->>V: Publish(final frame)
+    P-->>C: CaseHandle solved + Residuals (u_max series)
+    C->>V: Stop(session)
+    C->>C: deliver outputs, one solution pass
+```
+
+Three details make this behave:
+
+- **The engine owns the frame rate.** The bridge adapts its batch size to the interval
+  AeroGH asked for, so the solver is never interrupted mid-step to satisfy the viewport.
+- **The sink never blocks.** `Publish` stores one frame under a lock and returns; older
+  frames are dropped rather than queued, because a live view wants the newest state, not
+  a backlog.
+- **Tracers advect on wall-clock time.** Particles move a distance derived from elapsed
+  seconds rather than one hop per frame, so the flow stays smooth at 4 frames a second,
+  and substeps are capped to the cell size so particles cannot tunnel through walls.
 
 ## Component base hierarchy
 
@@ -215,6 +318,7 @@ classDiagram
     AeroComponentBase <|-- StreamlinesComponent
     AeroAsyncComponentBase <|-- AutoMeshComponent
     AeroAsyncComponentBase <|-- WindSimulationComponent
+    AeroAsyncComponentBase <|-- TransientSimulationComponent
 ```
 
 ## Async run sequence
@@ -276,8 +380,9 @@ flowchart TB
 
     root --> goodir["Goo/ — AeroGoo.cs, AeroParams.cs"]
 
-    root --> engdir["Engines/"]
-    engdir --> ofdir["Engines/OpenFoam/ — provider, runner,<br/>dictionary writer, field reader,<br/>assembly priority, install component"]
+    root --> engdir["Engines/ — InstallEnginesComponent"]
+    engdir --> ofdir["Engines/OpenFoam/ — provider, runner,<br/>dictionary writer, field reader,<br/>assembly priority"]
+    engdir --> fxdir["Engines/FluidX3D/ — provider, runner,<br/>case writer, lattice plan, frame codec,<br/>README.md, Resources/aerogh_setup.cpp"]
 
     root --> compdir["Components/"]
     compdir --> c1["Geometry, Boundary, Meshing, Solver"]
@@ -294,18 +399,27 @@ flowchart TB
 - **No generated GUIDs.** Component and param GUIDs come from `GuidRegistry` so definitions
   keep resolving across releases.
 - **Engines stay behind a process boundary.** Providers shell out to CLI tools rather than
-  linking native solver libraries, which keeps the `.gha` portable.
-- **Engine is not bundled.** OpenFOAM must be installed via WSL or blueCFD-Core;
-  `InstallEnginesComponent` detects it and reports install guidance.
+  linking native solver libraries, which keeps the `.gha` portable. FluidX3D is no
+  exception: it is a child process that exchanges a case folder on disk, not a linked
+  OpenCL dependency.
+- **Engines are not bundled.** OpenFOAM must be installed via WSL or blueCFD-Core, and
+  FluidX3D must be compiled once with the AeroGH bridge; `InstallEnginesComponent` detects
+  both and prints the recipe. The bridge source is embedded in the `.gha` and written into
+  every case folder, so the file a user compiles always matches the protocol the installed
+  AeroGH speaks — and the runner probes for its version banner rather than trusting a file
+  name.
+- **Live view never expires the solution.** Frames reach the viewport through
+  `ILiveFrameSink` and a Rhino idle tick. Recomputing the definition to animate would
+  re-run every downstream component at frame rate.
 
 ## Current status
 
 | Area | State |
 | --- | --- |
 | Ribbon panels | 9 |
-| Components | 44 (about 27 implemented, 17 scaffolded stubs) |
+| Components | 44 (about 28 implemented, 16 scaffolded stubs) |
 | Goo / param pairs | 9 |
-| Registered engines | 1 (OpenFOAM); OpenLB, FluidX3D, FFD are enum-only |
+| Registered engines | 2 (OpenFOAM steady, FluidX3D transient + live); OpenLB and FFD are enum-only |
 | Icons | none yet (all components return `null`) |
 | Tests | none |
 | CI | none |
