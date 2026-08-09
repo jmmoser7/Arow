@@ -48,7 +48,7 @@ namespace AeroGH.Components.Results
             return time;
         }
 
-        public static string ReadOptionalField(AeroComponentBase owner, IGH_DataAccess da,
+        public static string ReadOptionalFieldName(AeroComponentBase owner, IGH_DataAccess da,
             string name, string fallback)
         {
             var value = fallback;

@@ -20,7 +20,7 @@ namespace AeroGH.Components.Results
             inputs.AddParam("Case", "Case", "Solved case handle.",
                             () => new Param_CaseHandle(), InputTier.Primary);
             inputs.AddPoint("Points", "P", "Probe locations.", InputTier.Primary, GH_ParamAccess.list);
-            inputs.AddText("Field", "F", "Field name to sample.", InputTier.Optional, "U");
+            inputs.AddText("Field Name", "FN", "Field name to sample.", InputTier.Optional, "U");
         }
 
         protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
@@ -46,7 +46,7 @@ namespace AeroGH.Components.Results
             }
 
             var caseHandle = caseGoo.Value;
-            var fieldName = ResultsHelpers.ReadOptionalField(this, da, "Field", "U");
+            var fieldName = ResultsHelpers.ReadOptionalFieldName(this, da, "Field Name", "U");
 
             if (!ResultsHelpers.TryResolveProvider(caseHandle, this, out var provider))
                 return;
