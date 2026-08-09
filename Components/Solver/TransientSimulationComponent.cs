@@ -326,7 +326,10 @@ namespace AeroGH.Components.Solver
                 }
                 finally
                 {
-                    _preview.Stop(_session);
+                    // Only our own session: a cancelled run keeps going until its engine
+                    // process exits, by which time a newer run may already be drawing.
+                    if (_session != null)
+                        _preview.Stop(_session);
                 }
             }
 

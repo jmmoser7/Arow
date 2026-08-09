@@ -366,11 +366,13 @@ namespace AeroGH.Components.Solver
             {
                 foreach (var tracer in _tracers)
                 {
+                    var respawned = false;
                     for (var s = 0; s < substeps; s++)
                     {
                         if (!frame.TrySampleVelocity(tracer.Position, out var velocity))
                         {
                             Respawn(tracer, frame, anywhere: false);
+                            respawned = true;
                             break;
                         }
 
@@ -385,9 +387,14 @@ namespace AeroGH.Components.Solver
                             frame.IsInsideSolid(tracer.Position))
                         {
                             Respawn(tracer, frame, anywhere: false);
+                            respawned = true;
                             break;
                         }
                     }
+
+                    // Respawn already started the trail at the new position.
+                    if (respawned)
+                        continue;
 
                     tracer.Trail.Add(tracer.Position);
                     if (tracer.Trail.Count > TrailLength)
@@ -419,7 +426,7 @@ namespace AeroGH.Components.Solver
                 }
                 else
                 {
-                    // Inset one tenth of the domain so particles start inside the
+                    // Set in slightly from the upwind face so particles start in the
                     // developed flow rather than on the boundary condition itself.
                     var inset = 0.05;
                     var u = _random.NextDouble();
