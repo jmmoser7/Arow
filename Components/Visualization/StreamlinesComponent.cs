@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Grasshopper.Kernel;
 using Rhino.Geometry;
 using AeroGH.Core;
@@ -10,7 +11,7 @@ namespace AeroGH.Components.Visualization
     {
         public StreamlinesComponent()
             : base("Streamlines", "Stream",
-                   "Integrate streamlines through a vector field (RK4 + IDW interpolation).",
+                   "Integrate streamlines through a vector field (parallel RK4 + spatially indexed IDW).",
                    AeroCategories.Visualization) { }
 
         protected override void RegisterAeroInputs(AeroInputs inputs)
@@ -61,27 +62,56 @@ namespace AeroGH.Components.Visualization
                 GetData(da, "Max Steps", ref maxSteps);
 
             var bounds = field.Bounds;
-            var curves = new List<Curve>();
-            var colours = new List<System.Drawing.Color>();
-            var allSpeeds = new List<double>();
 
-            foreach (var seed in seeds)
+            // Build one read-only spatial index, then integrate every seed in parallel.
+            // Seed integrations are independent; results land in index-aligned arrays so
+            // output order matches the Seeds list (same pattern as classic GH Parallel.For work).
+            var sampler = VisualizationHelpers.FieldSampler.Build(field);
+            var curves = new Curve[seeds.Count];
+            var meanSpeeds = new double[seeds.Count];
+            var alive = new bool[seeds.Count];
+            var cancelled = false;
+
+            Parallel.For(0, seeds.Count, (i, state) =>
             {
-                var pl = VisualizationHelpers.TraceStreamline(field, seed, stepSize, maxSteps, bounds, out var speeds);
-                if (pl == null) continue;
+                if (GH_Document.IsEscapeKeyDown)
+                {
+                    cancelled = true;
+                    state.Stop();
+                    return;
+                }
 
-                curves.Add(pl.ToNurbsCurve());
+                var pl = sampler.TraceStreamline(seeds[i], stepSize, maxSteps, bounds, out var speeds);
+                if (pl == null) return;
+
                 var meanSpeed = 0.0;
-                foreach (var s in speeds) meanSpeed += s;
+                for (var s = 0; s < speeds.Count; s++)
+                    meanSpeed += speeds[s];
                 if (speeds.Count > 0) meanSpeed /= speeds.Count;
-                allSpeeds.Add(meanSpeed);
+
+                curves[i] = pl.ToNurbsCurve();
+                meanSpeeds[i] = meanSpeed;
+                alive[i] = true;
+            });
+
+            if (cancelled)
+                AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "Streamline integration cancelled.");
+
+            var outCurves = new List<Curve>(seeds.Count);
+            var allSpeeds = new List<double>(seeds.Count);
+            for (var i = 0; i < seeds.Count; i++)
+            {
+                if (!alive[i]) continue;
+                outCurves.Add(curves[i]);
+                allSpeeds.Add(meanSpeeds[i]);
             }
 
             VisualizationHelpers.ComputeDomain(allSpeeds, out var minSpeed, out var maxSpeed);
+            var colours = new List<System.Drawing.Color>(allSpeeds.Count);
             foreach (var speed in allSpeeds)
                 colours.Add(VisualizationHelpers.SpeedColor(speed, minSpeed, maxSpeed));
 
-            da.SetDataList(0, curves);
+            da.SetDataList(0, outCurves);
             da.SetDataList(1, colours);
         }
 
