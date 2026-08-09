@@ -155,3 +155,10 @@ Read this BEFORE starting work. Append new discoveries immediately.
 **Root Cause:** `WindFrame(basePlane, 0)` built `AeroDomain.Frame` for geometry and inlet-face selection, while `BoundaryResolver.FlowDirection` and the OpenFOAM/FluidX3D writers still read `BoundaryCondition.DirectionDegrees` in world axes. Geometry and velocity therefore disagreed on any non-trivial rotation.
 **Solution:** `BoundaryResolver.FlowDirection(bc, domain)` prefers `domain.Frame.XAxis` whenever a wind frame exists (air always travels downstream from the upstream face). Inlet patches carry that vector into `0/U` `flowDirection` / fixedValue, and FluidX3D planning uses the same overload. Wind Domain (Cylindrical) gained the same Base Plane → Frame path so turntable domains rotate Brep, axis, and wind together. ABL/Uniform Dir remains for legacy domains without a frame.
 **Rule:** Rotating a wind domain must rotate three things in lockstep: the boundary Brep, the analysis region/frame, and the analysis wind vector. Never let an inflow bearing silently override `AeroDomain.Frame.XAxis`. Prove with a golden/unit case where Frame and `DirectionDegrees` disagree.
+
+## Discovery: Draw Full Names paints NickName, not Name
+**Date:** 2026-08-09
+**Problem:** With Display → Draw Full Names on, Wind Domain (Box) still showed Up/Dn/L/R instead of Upstream/Downstream/Left/Right.
+**Root Cause:** Grasshopper's full-name mode is a nickname rewrite: it copies `Name` into `NickName` (and recreates components when turning off). `VariableParameterMaintenance` then forced `NickName` back to the short declared nick, undoing the mode. Dynamically registered params are especially exposed.
+**Solution:** Set `NickName = CanvasFullNames ? Name : declaredNick` in AeroInputs/AeroOutputs factories and in `VariableParameterMaintenance`, and refresh on `CentralSettings.CanvasFullNamesChanged`.
+**Rule:** Never assign a fixed short `NickName` without honouring `CentralSettings.CanvasFullNames`. Prove by toggling Display → Draw Full Names on Wind Domain (Box) and reading Upstream/Downstream on the capsule.
