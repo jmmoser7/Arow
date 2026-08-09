@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
 using System.Threading;
@@ -52,10 +53,13 @@ namespace AeroGH.Engines.Common
             string workingDirectory,
             IProgressSink progress,
             CancellationToken cancellation,
-            int timeoutMs = Timeout.Infinite)
+            int timeoutMs = Timeout.Infinite,
+            IDictionary<string, string> environment = null)
         {
             var stdout = new StringBuilder();
             var stderr = new StringBuilder();
+
+            const int DrainTimeoutMs = 5000;
 
             using (var process = new Process())
             {
@@ -73,6 +77,18 @@ namespace AeroGH.Engines.Common
 
                 if (!string.IsNullOrWhiteSpace(workingDirectory))
                     startInfo.WorkingDirectory = workingDirectory;
+
+                // ProcessStartInfo.Environment is already a copy of the parent. Overlay the
+                // caller's keys so a toolchain can put its own bin directory on PATH without
+                // mutating the Rhino process.
+                if (environment != null)
+                {
+                    foreach (var pair in environment)
+                    {
+                        if (string.IsNullOrEmpty(pair.Key)) continue;
+                        startInfo.Environment[pair.Key] = pair.Value ?? string.Empty;
+                    }
+                }
 
                 process.StartInfo = startInfo;
 
@@ -107,11 +123,18 @@ namespace AeroGH.Engines.Common
                     }
                 }
 
-                process.WaitForExit();
+                // The parameterless overload is what flushes the async output readers, but it
+                // only returns once the redirected pipes close. A killed wsl.exe leaves the
+                // distro's relay holding them, so waiting without a bound is how a probe that
+                // already timed out goes on to hang Grasshopper for as long as it is left
+                // open, with no message on the capsule. Losing the last few lines of a log is
+                // the cheaper failure.
+                if (!process.WaitForExit(DrainTimeoutMs))
+                    Kill(process);
 
                 return new ProcessResult
                 {
-                    ExitCode = process.ExitCode,
+                    ExitCode = process.HasExited ? process.ExitCode : -1,
                     StandardOutput = stdout.ToString(),
                     StandardError = stderr.ToString(),
                     Cancelled = cancellation.IsCancellationRequested && process.HasExited,
