@@ -24,7 +24,7 @@ namespace AeroGH.Components.Results
             inputs.AddText("Field", "F", "Field name to sample.", InputTier.Optional, "p");
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddMeshParameter("Mesh", "M", "Coloured surface mesh.", GH_ParamAccess.item);
             pManager.AddNumberParameter("Values", "V", "Sampled values at vertices.", GH_ParamAccess.list);

@@ -19,7 +19,7 @@ namespace AeroGH.Components.Visualization
             inputs.AddNumber("Time", "T", "Time to trace from.", InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddCurveParameter("Particle Paths", "P", "Integrated particle path curves.", GH_ParamAccess.list);
         }

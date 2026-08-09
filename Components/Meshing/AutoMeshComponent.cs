@@ -34,7 +34,7 @@ namespace AeroGH.Components.Meshing
                            InputTier.Optional, "OpenFOAM");
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddParameter(new Param_MeshHandle(), "Mesh", "M", "Generated mesh handle.", GH_ParamAccess.item);
             pManager.AddIntegerParameter("Cell Count", "N", "Total cell count.", GH_ParamAccess.item);

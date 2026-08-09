@@ -19,7 +19,7 @@ namespace AeroGH.Components.Meshing
                             () => new Param_MeshHandle(), InputTier.Primary);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddBooleanParameter("Passed", "P", "True when the mesh handle reports valid.", GH_ParamAccess.item);
             pManager.AddTextParameter("Metrics", "M", "Mesh quality report lines.", GH_ParamAccess.list);

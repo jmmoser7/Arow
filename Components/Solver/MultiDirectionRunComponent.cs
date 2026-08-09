@@ -21,7 +21,7 @@ namespace AeroGH.Components.Solver
                               InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddParameter(new Param_CaseHandle(), "Results", "Results",
                                   "Case handles per direction.", GH_ParamAccess.list);

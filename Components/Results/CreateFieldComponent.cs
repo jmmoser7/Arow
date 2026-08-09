@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Grasshopper.Kernel;
 using AeroGH.Core;
 using AeroGH.Core.Model;
@@ -7,31 +6,35 @@ using AeroGH.Goo;
 
 namespace AeroGH.Components.Results
 {
-    public class LoadResultsComponent : AeroComponentBase
+    public class CreateFieldComponent : AeroComponentBase
     {
-        public LoadResultsComponent()
-            : base("Load Results", "LoadRes",
-                   "Read a CFD field from a solved case at a given time.",
+        public CreateFieldComponent()
+            : base("Create Field", "CreateField",
+                   "Create a sampled CFD field from a solved case.",
                    AeroCategories.Results) { }
 
         protected override void RegisterAeroInputs(AeroInputs inputs)
         {
             inputs.AddParam("Case", "Case", "Solved case handle.",
                             () => new Param_CaseHandle(), InputTier.Primary);
-            inputs.AddText("Field", "F", "Field name (e.g. U, p, T).",
-                           InputTier.Primary, "U");
-            inputs.AddNumber("Time", "T",
+            inputs.AddText("FieldName", "FN",
+                "Name of the result variable to read (e.g. U, p, T). " +
+                "Use Case Inspector to list Field Names. Defaults to U.",
+                InputTier.Optional, "U");
+            inputs.AddNumber("Timestamp", "Ts",
                 "Simulation time snapshot (seconds). Must match a written time folder on the case " +
-                "(the numeric names under the case directory, listed on Case.Times). " +
-                "Leave empty to read the latest available time.",
+                "(see Case Inspector → Timestamps). Leave empty to read the latest available time.",
                 InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterAeroOutputs(AeroOutputs outputs)
         {
-            pManager.AddParameter(new Param_FieldResult(), "Field", "F", "Sampled field result.", GH_ParamAccess.item);
-            pManager.AddPointParameter("Points", "P", "Sample locations.", GH_ParamAccess.list);
-            pManager.AddNumberParameter("Values", "V", "Scalar values or vector magnitudes.", GH_ParamAccess.list);
+            outputs.AddParam("Field", "F", "Sampled field result.",
+                             () => new Param_FieldResult(), OutputTier.Primary);
+            outputs.AddPoint("Points", "P", "Sample locations.",
+                             OutputTier.Optional, GH_ParamAccess.list);
+            outputs.AddNumber("Values", "V", "Scalar values or vector magnitudes.",
+                              OutputTier.Optional, GH_ParamAccess.list);
         }
 
         protected override void AeroSolveInstance(IGH_DataAccess da)
@@ -44,15 +47,15 @@ namespace AeroGH.Components.Results
             }
 
             var caseHandle = caseGoo.Value;
-            var fieldName = ResultsHelpers.ReadOptionalField(this, da, "Field", "U");
-            double? time = ResultsHelpers.ReadOptionalTime(this, da, "Time", caseHandle);
+            var fieldName = ResultsHelpers.ReadOptionalField(this, da, "FieldName", "U");
+            var timestamp = ResultsHelpers.ReadOptionalTime(this, da, "Timestamp", caseHandle);
 
             if (!ResultsHelpers.TryResolveProvider(caseHandle, this, out var provider))
                 return;
 
             try
             {
-                var field = provider.ReadField(caseHandle, fieldName, time, null);
+                var field = provider.ReadField(caseHandle, fieldName, timestamp, null);
                 if (field == null)
                 {
                     AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "Field read returned no data.");
@@ -60,9 +63,9 @@ namespace AeroGH.Components.Results
                 }
 
                 field.Source = caseHandle;
-                da.SetData(0, new GH_FieldResult(field));
-                da.SetDataList(1, field.Points);
-                da.SetDataList(2, ResultsHelpers.ExtractValues(field));
+                SetData(da, "Field", new GH_FieldResult(field));
+                SetDataList(da, "Points", field.Points);
+                SetDataList(da, "Values", ResultsHelpers.ExtractValues(field));
             }
             catch (Exception ex)
             {
@@ -72,7 +75,7 @@ namespace AeroGH.Components.Results
         }
 
         protected override System.Drawing.Bitmap Icon => null;
-        public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.LoadResults);
+        public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.CreateField);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }
 }

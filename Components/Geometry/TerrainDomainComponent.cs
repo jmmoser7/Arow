@@ -18,7 +18,7 @@ namespace AeroGH.Components.Geometry
             inputs.AddNumber("Blend Width", "Bw", "Transition blend width around terrain edges.", InputTier.Optional, 5.0);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddParameter(new Param_AeroDomain(), "Domain", "D", "Terrain-following CFD domain.", GH_ParamAccess.item);
             pManager.AddMeshParameter("Ground Patch", "G", "Ground surface mesh patch.", GH_ParamAccess.item);

@@ -22,7 +22,7 @@ namespace AeroGH.Components.Boundary
             inputs.AddText("Name", "N", "Optional patch name.", InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddParameter(new Param_BoundaryCondition(), "Boundary", "BC", "Tagged boundary condition.", GH_ParamAccess.item);
         }

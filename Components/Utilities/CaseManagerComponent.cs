@@ -21,7 +21,7 @@ namespace AeroGH.Components.Utilities
                               InputTier.Optional, false);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddTextParameter("Case List", "Cases", "Case sub-folder names.", GH_ParamAccess.list);
             pManager.AddTextParameter("Status", "S", "Listing or clean preview summary.", GH_ParamAccess.item);

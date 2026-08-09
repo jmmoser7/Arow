@@ -24,7 +24,7 @@ namespace AeroGH.Components.Results
             inputs.AddInteger("Resolution", "Res", "Grid resolution per axis.", InputTier.Optional, 50);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddMeshParameter("Mesh", "M", "Coloured section mesh.", GH_ParamAccess.item);
             pManager.AddNumberParameter("Values", "V", "Sampled scalar/magnitude values.", GH_ParamAccess.list);

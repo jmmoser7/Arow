@@ -23,7 +23,7 @@ namespace AeroGH.Components.Meshing
                            InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddGenericParameter("Refinement", "R", "Refinement region object.", GH_ParamAccess.item);
         }

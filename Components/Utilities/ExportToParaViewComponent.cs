@@ -18,7 +18,7 @@ namespace AeroGH.Components.Utilities
             inputs.AddBoolean("Open", "Open", "Open ParaView after export.", InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddTextParameter("Status", "S", "Export status summary.", GH_ParamAccess.item);
         }

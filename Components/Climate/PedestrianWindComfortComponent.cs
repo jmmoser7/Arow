@@ -21,7 +21,7 @@ namespace AeroGH.Components.Climate
                            InputTier.Optional, "Lawson");
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddMeshParameter("Comfort Map", "Map", "Coloured comfort classification mesh.",
                                       GH_ParamAccess.item);

@@ -27,7 +27,7 @@ namespace AeroGH.Engines.OpenFoam
                 InputTier.Optional, defaultValue: "OpenFOAM");
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddTextParameter("Status", "S", "Availability and guidance.", GH_ParamAccess.item);
             pManager.AddBooleanParameter("Available", "A", "True when OpenFOAM is runnable.", GH_ParamAccess.item);

@@ -18,7 +18,7 @@ namespace AeroGH.Components.Visualization
             inputs.AddNumber("Value", "V", "Isosurface threshold value.", InputTier.Primary);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddMeshParameter("Isosurface", "M", "Isosurface mesh.", GH_ParamAccess.item);
         }

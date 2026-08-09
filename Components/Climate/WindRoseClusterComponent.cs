@@ -18,7 +18,7 @@ namespace AeroGH.Components.Climate
                               InputTier.Optional, 8);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddNumberParameter("Representative Directions", "Dir",
                                         "Clustered wind directions (degrees).", GH_ParamAccess.list);

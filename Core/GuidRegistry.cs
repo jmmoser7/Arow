@@ -47,7 +47,9 @@ namespace AeroGH.Core
         public const string VentilationMetrics = "fd9143ff-31b0-4423-8528-a99c1e80045e";
 
         // ---- 06 | Results ---------------------------------------------------
-        public const string LoadResults = "06e2be61-e805-4812-91b7-c95f6d3ed29c";
+        // CreateField keeps the former LoadResults GUID so existing documents still resolve.
+        public const string CreateField = "06e2be61-e805-4812-91b7-c95f6d3ed29c";
+        public const string CaseInspector = "f70f7ed4-59b0-453b-944f-4abfeb4e31df";
         public const string ProbePoints = "3e5df510-553a-4dc7-9841-3deb6f75fbd9";
         public const string SectionPlaneField = "b77ec867-7c53-4431-956b-18339ebd218c";
         public const string SurfaceField = "bc55db1d-4930-495d-a438-52058b5e4870";
@@ -86,7 +88,6 @@ namespace AeroGH.Core
         public const string ParamResiduals = "5873efc9-cf11-4b38-869e-8c87ae835331";
 
         // ---- Reserved for future use ----------------------------------------
-        // f70f7ed4-59b0-453b-944f-4abfeb4e31df
         // 7ecb2b0d-7ec2-42cf-8b16-eb2991aa9889
         // 57a8cbf4-7923-4a28-8538-793ccd356242
         // 6436c21e-bc32-41fe-b897-66f663267ed7

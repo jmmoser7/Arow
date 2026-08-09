@@ -23,7 +23,7 @@ namespace AeroGH.Components.Geometry
                                InputTier.Optional, GH_ParamAccess.list);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddNumberParameter("Blockage Ratio", "Bkg", "Frontal blockage ratio.", GH_ParamAccess.item);
             pManager.AddNumberParameter("Clearances", "Clr", "Upstream, downstream, lateral, and top clearances (model units).",

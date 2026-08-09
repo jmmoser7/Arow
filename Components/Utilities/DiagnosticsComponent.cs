@@ -15,7 +15,7 @@ namespace AeroGH.Components.Utilities
             inputs.AddText("Log Text", "Log", "Raw engine log or error output.", InputTier.Primary);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddTextParameter("Summary", "Sum", "Plain-language error summary.", GH_ParamAccess.item);
             pManager.AddTextParameter("Suggestions", "Fix", "Suggested remediation steps.", GH_ParamAccess.list);

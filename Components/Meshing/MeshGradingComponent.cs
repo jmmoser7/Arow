@@ -19,7 +19,7 @@ namespace AeroGH.Components.Meshing
                              InputTier.Optional, access: GH_ParamAccess.list);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddGenericParameter("Grading", "G", "Mesh grading specification.", GH_ParamAccess.item);
         }

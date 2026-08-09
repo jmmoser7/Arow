@@ -22,7 +22,7 @@ namespace AeroGH.Components.Visualization
             inputs.AddInteger("Max Steps", "N", "Maximum integration steps per seed.", InputTier.Optional, 500);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddCurveParameter("Streamlines", "C", "Integrated streamline polylines.", GH_ParamAccess.list);
             pManager.AddColourParameter("Colours", "Col", "Colour per streamline (mean speed).", GH_ParamAccess.list);
