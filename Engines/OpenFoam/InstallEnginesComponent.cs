@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Text;
 using Grasshopper.Kernel;
 using AeroGH.Core;
@@ -196,25 +196,30 @@ namespace AeroGH.Engines.OpenFoam
         {
             return
                 "FluidX3D (GPU lattice-Boltzmann, compiled per configuration):\n" +
-                "  1. Install WSL if you have not already: wsl --install\n" +
-                "  2. Inside Ubuntu, install the build tools and OpenCL:\n" +
-                "       sudo apt update\n" +
-                "       sudo apt install g++ make git ocl-icd-opencl-dev clinfo\n" +
-                "  3. Install your GPU vendor's OpenCL runtime so a device shows up:\n" +
-                "       NVIDIA: the Windows driver exposes the GPU to WSL automatically\n" +
-                "       AMD / Intel: install the vendor's Linux OpenCL runtime in the distro\n" +
-                "       No GPU: sudo apt install pocl-opencl-icd (CPU fallback, much slower)\n" +
-                "  4. Verify a device is visible: clinfo --list\n" +
-                "  5. Clone the source tree, on the Windows side so AeroGH can write into it:\n" +
-                "       git clone https://github.com/ProjectPhysX/FluidX3D\n" +
-                "  6. Set this component's Source Path input to that folder.\n" +
                 "\n" +
-                "  AeroGH generates src/setup.cpp and src/defines.hpp for each case and builds with\n" +
-                "  make.sh. The first build of a given configuration takes a few minutes; after that\n" +
-                "  the binary is cached and reused.";
+                "  Windows, using the GPU (recommended):\n" +
+                "    1. Install the GPU vendor's Windows driver. It contains the OpenCL runtime.\n" +
+                "    2. Unpack a MinGW-w64 toolchain, for instance w64devkit:\n" +
+                "         https://github.com/skeeto/w64devkit/releases\n" +
+                "       Put it on PATH, or in %USERPROFILE%\\tools\\w64devkit, or point the\n" +
+                "       FLUIDX3D_CXX environment variable at its g++.exe.\n" +
+                "    3. Clone the source tree:\n" +
+                "         git clone https://github.com/ProjectPhysX/FluidX3D\n" +
+                "    4. Set this component's Source Path input to that folder.\n" +
+                "\n" +
+                "  WSL, without the GPU:\n" +
+                "    The Nvidia WSL driver offers CUDA but no OpenCL device, so a build inside WSL\n" +
+                "    runs on the CPU and is roughly an order of magnitude slower. Use it only when\n" +
+                "    no Windows compiler is available:\n" +
+                "      wsl --install\n" +
+                "      sudo apt install g++ make git ocl-icd-opencl-dev clinfo pocl-opencl-icd\n" +
+                "      clinfo --list   (confirms a device exists)\n" +
+                "\n" +
+                "  AeroGH generates src/setup.cpp and src/defines.hpp for each case and compiles them\n" +
+                "  against the checkout. The first build of a given configuration takes a few minutes;\n" +
+                "  after that the binary is cached beside the case and reused.";
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Install");
 
         public override Guid ComponentGuid => GuidRegistry.Parse(GuidRegistry.InstallEngines);
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Grasshopper.Kernel;
 using AeroGH.Core;
@@ -71,7 +71,6 @@ namespace AeroGH.Components.Results
             }
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("LoadRes");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.LoadResults);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

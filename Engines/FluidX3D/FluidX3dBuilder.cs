@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Threading;
 using AeroGH.Core;
 using AeroGH.Engines.Common;
@@ -24,6 +25,12 @@ namespace AeroGH.Engines.FluidX3D
     {
         public const string BinaryName = "FluidX3D";
 
+        /// <summary>Windows will not launch a program that is not named like one.</summary>
+        public const string WindowsBinaryName = "FluidX3D.exe";
+
+        public static string BinaryNameFor(FluidX3dHostKind host)
+            => host == FluidX3dHostKind.NativeWindows ? WindowsBinaryName : BinaryName;
+
         /// <summary>Records which sources the case binary was built from.</summary>
         private const string StampName = "aerogh-build.stamp";
 
@@ -45,7 +52,7 @@ namespace AeroGH.Engines.FluidX3D
             if (runtime == null || !runtime.IsUsable)
                 throw new InvalidOperationException(runtime?.Detail ?? "FluidX3D is not configured.");
 
-            var binaryPath = Path.Combine(caseDirectory, BinaryName);
+            var binaryPath = Path.Combine(caseDirectory, BinaryNameFor(runtime.Host));
 
             if (IsUpToDate(caseDirectory, binaryPath, fingerprint))
             {
@@ -96,12 +103,10 @@ namespace AeroGH.Engines.FluidX3D
             progress?.Report(0.2, "Compiling FluidX3D for this case...");
 
             var sink = new CompileProgressSink(progress);
-            var script =
-                "cd " + OpenFoamPathTranslator.BashQuote(runtime.ShellSourceRoot) + " && " +
-                "AEROGH_COMPILE_ONLY=1 bash make.sh";
 
-            var result = FluidX3dToolchain.RunShell(
-                runtime.Host, script, cancellation, timeoutMs: 20 * 60 * 1000, progress: sink);
+            var result = runtime.Host == FluidX3dHostKind.NativeWindows
+                ? CompileNatively(runtime, sink, cancellation)
+                : CompileWithMakeScript(runtime, sink, cancellation);
 
             if (result.Cancelled || cancellation.IsCancellationRequested)
                 throw new OperationCanceledException(cancellation);
@@ -120,13 +125,84 @@ namespace AeroGH.Engines.FluidX3D
             }
         }
 
+        private static ProcessResult CompileWithMakeScript(
+            FluidX3dRuntimeInfo runtime, IProgressSink sink, CancellationToken cancellation)
+        {
+            var script =
+                "cd " + OpenFoamPathTranslator.BashQuote(runtime.ShellSourceRoot) + " && " +
+                "AEROGH_COMPILE_ONLY=1 bash make.sh";
+
+            return FluidX3dToolchain.RunShell(
+                runtime.Host, script, cancellation, timeoutMs: 20 * 60 * 1000, progress: sink);
+        }
+
+        /// <summary>
+        /// Compile on the Windows side, where the GPU is.
+        ///
+        /// make.sh is not used here, and not only because there is no shell to run it in: it
+        /// ends by launching whatever it just linked, which is exactly what the generated
+        /// setup guards against with an environment variable. Issuing the compiler command
+        /// directly drops both problems. The command itself is the one upstream falls back to
+        /// when make is unavailable, with a .exe on the output and the import library that
+        /// already ships in the checkout for linking against the Windows OpenCL loader.
+        /// </summary>
+        private static ProcessResult CompileNatively(
+            FluidX3dRuntimeInfo runtime, IProgressSink sink, CancellationToken cancellation)
+        {
+            var sourceDirectory = Path.Combine(runtime.SourceRoot, "src");
+            var sources = Directory.GetFiles(sourceDirectory, "*.cpp");
+
+            if (sources.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    $"{sourceDirectory} holds no C++ sources, so there is nothing to compile. " +
+                    "Check that the configured path is a complete FluidX3D checkout.");
+            }
+
+            Array.Sort(sources, StringComparer.OrdinalIgnoreCase);
+
+            var binDirectory = Path.Combine(runtime.SourceRoot, "bin");
+            Directory.CreateDirectory(binDirectory);
+
+            var arguments = new StringBuilder();
+            foreach (var source in sources)
+                arguments.Append(Quote(source)).Append(' ');
+
+            arguments
+                .Append("-o ").Append(Quote(Path.Combine(binDirectory, WindowsBinaryName))).Append(' ')
+                .Append("-std=c++17 -pthread -O -Wno-comment ")
+                .Append("-I").Append(Quote(Path.Combine(sourceDirectory, "OpenCL", "include"))).Append(' ')
+                .Append("-L").Append(Quote(Path.Combine(sourceDirectory, "OpenCL", "lib"))).Append(' ')
+                .Append("-lOpenCL");
+
+            // w64devkit and MSYS2 ship as/ld next to g++. Rhino's PATH rarely includes that
+            // folder, so g++ finds itself by absolute path then fails looking up `as`. Put the
+            // compiler's directory first on PATH for this process only.
+            var compilerDirectory = Path.GetDirectoryName(runtime.CompilerPath);
+            var path = string.IsNullOrEmpty(compilerDirectory)
+                ? Environment.GetEnvironmentVariable("PATH")
+                : compilerDirectory + Path.PathSeparator +
+                  (Environment.GetEnvironmentVariable("PATH") ?? string.Empty);
+
+            return ProcessRunner.Run(
+                runtime.CompilerPath,
+                arguments.ToString(),
+                runtime.SourceRoot,
+                sink,
+                cancellation,
+                timeoutMs: 20 * 60 * 1000,
+                environment: new Dictionary<string, string> { ["PATH"] = path });
+        }
+
+        private static string Quote(string path) => "\"" + path + "\"";
+
         /// <summary>
         /// Move the freshly linked binary out of the shared tree and into the case, so the
         /// next case's build cannot overwrite it and so it runs beside its own geometry.
         /// </summary>
         private static void CollectBinary(FluidX3dRuntimeInfo runtime, string binaryPath)
         {
-            var built = Path.Combine(runtime.SourceRoot, "bin", BinaryName);
+            var built = Path.Combine(runtime.SourceRoot, "bin", BinaryNameFor(runtime.Host));
             if (!File.Exists(built))
             {
                 throw new InvalidOperationException(
@@ -145,6 +221,10 @@ namespace AeroGH.Engines.FluidX3D
         private static void MakeExecutable(
             FluidX3dRuntimeInfo runtime, string binaryPath, CancellationToken cancellation)
         {
+            // Windows has no executable bit to lose.
+            if (runtime.Host == FluidX3dHostKind.NativeWindows)
+                return;
+
             var shellPath = FluidX3dToolchain.ToShellPath(runtime.Host, binaryPath);
             FluidX3dToolchain.RunShell(
                 runtime.Host,

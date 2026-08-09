@@ -22,11 +22,36 @@ If a definition stops halfway because a component is unimplemented, it is not a
 workflow yet. If it produces output but the numbers are the same everywhere, it is
 not a workflow either — that is usually a sampling bug wearing a result's clothes.
 
+## Reference definitions (both engines)
+
+| File | Engine | What it proves |
+|------|--------|----------------|
+| `Tests/LiveBench/workflows/W_OpenFOAM.gh` | OpenFOAM | Domain → AutoMesh → Wind → Probe / Section / Legend |
+| `Tests/LiveBench/workflows/W_FluidX3D.gh` | FluidX3D | Same graph with Engine=FluidX3D, lattice velocity + duration |
+
+Rebuild and solve through the live bridge (required by
+`.cursor/rules/verify-in-grasshopper.mdc`):
+
+```powershell
+. .\Tests\LiveBench\Gh-Bridge.ps1
+Start-GhBridge -Reinstall
+Build-AeroWorkflow -Engine OpenFOAM -Path .\Tests\LiveBench\workflows\W_OpenFOAM.gh
+Invoke-GhSolveWait -TimeoutSec 900
+Show-GhReport (Get-GhReport)
+Get-GhCanvas -Path $env:LOCALAPPDATA\AeroGH_TestBench\results\shot.png
+
+Build-AeroWorkflow -Engine FluidX3D -Path .\Tests\LiveBench\workflows\W_FluidX3D.gh -CellsAcross 6
+Invoke-GhSolveWait -TimeoutSec 2400   # first compile is slow; later runs hit the cache
+```
+
+Point Install Engines at your FluidX3D checkout once before that path will mesh.
+
 ## Running one headlessly
 
 `Tests/LiveBench/Run-Workflow.ps1` launches a fresh Rhino, solves a definition
 without ever showing the Grasshopper editor, and prints what every component did:
 its runtime messages, what each input received, and a sample of each output.
+Prefer `Gh-Bridge.ps1` when you also need a canvas screenshot.
 
 ```powershell
 # Solve the default example and report every component

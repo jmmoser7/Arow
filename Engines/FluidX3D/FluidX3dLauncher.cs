@@ -169,16 +169,23 @@ namespace AeroGH.Engines.FluidX3D
             IProgressSink sink,
             CancellationToken cancellation)
         {
-            var shellCaseDir = FluidX3dToolchain.ToShellPath(runtime.Host, caseDirectory);
             var device = FluidX3dOptions.From(intent).DeviceIndex;
+            var deviceArgument = device >= 0 ? device.ToString(CultureInfo.InvariantCulture) : string.Empty;
 
             // Launched from the case directory so the binary's own location - which is how
             // it resolves both the geometry and the export folder - is this case and not
             // the shared source tree.
+            if (runtime.Host == FluidX3dHostKind.NativeWindows)
+            {
+                return ProcessRunner.Run(
+                    binaryPath, deviceArgument, caseDirectory, sink, cancellation, Timeout.Infinite);
+            }
+
+            var shellCaseDir = FluidX3dToolchain.ToShellPath(runtime.Host, caseDirectory);
             var script =
                 "cd " + OpenFoamPathTranslator.BashQuote(shellCaseDir) + " && " +
-                "./" + FluidX3dBuilder.BinaryName +
-                (device >= 0 ? " " + device.ToString(CultureInfo.InvariantCulture) : string.Empty);
+                "./" + FluidX3dBuilder.BinaryNameFor(runtime.Host) +
+                (device >= 0 ? " " + deviceArgument : string.Empty);
 
             return FluidX3dToolchain.RunShell(runtime.Host, script, cancellation, Timeout.Infinite, sink);
         }

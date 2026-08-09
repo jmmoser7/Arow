@@ -74,6 +74,32 @@ namespace AeroGH.Core
         public const string Diagnostics = "ecb427a1-7924-4884-bb90-4755cf3f3015";
         public const string ExportToParaView = "a6768b22-8794-400b-b96f-1b09f5a4beee";
 
+        // ---- Engine-specific pipelines --------------------------------------
+        // OpenFOAM keeps meshing and solving apart: snappyHexMesh output lives in
+        // constant/polyMesh and survives a re-written dictionary set, so a solve can be
+        // re-run with new boundaries without re-meshing.
+        public const string OpenFoamMesh = "9b1f58f3-ee90-4387-ab34-4e1e0f7c475f";
+        public const string OpenFoamSolve = "e8bafe3b-235c-46a7-9e6f-39bb025eeec7";
+
+        // FluidX3D compiles the case: geometry and boundaries are baked into setup.cpp
+        // before the binary exists, so write, compile and run are one indivisible step.
+        public const string FluidX3dSimulation = "17971dd4-f3fa-4b42-b6a0-322902494156";
+
+        // ---- 00 | Lists (value list pickers) --------------------------------
+        public const string ValueListEngine = "f70f7ed4-59b0-453b-944f-4abfeb4e31df";
+        public const string ValueListTurbulence = "7ecb2b0d-7ec2-42cf-8b16-eb2991aa9889";
+        public const string ValueListScheme = "57a8cbf4-7923-4a28-8538-793ccd356242";
+        public const string ValueListStudyType = "6436c21e-bc32-41fe-b897-66f663267ed7";
+        public const string ValueListMeshQuality = "e75af0cf-bc91-4992-b5ff-6e5641186411";
+        public const string ValueListDomainPreset = "e38f571c-4f19-4eee-ad25-a765f6da41e4";
+        public const string ValueListBoundaryType = "226aba15-a319-4814-a8e6-fd3774ed377d";
+        public const string ValueListThermalMode = "b924d8d2-6bbc-4887-a2a6-e9dfce5cc68d";
+        public const string ValueListOpeningType = "c61d43ff-e321-45c7-97f8-25e8dc8fe9d7";
+        public const string ValueListFieldName = "adbb4b94-b21a-4491-801f-7a2dd7149216";
+        public const string ValueListLegendPreset = "51e8e069-a2b8-4a81-85de-640567fb554b";
+        public const string ValueListComfortCriterion = "3972824a-d1a1-4fed-8467-947e5aa0fd50";
+        public const string ValueListTemplate = "735c3e29-b8c5-4b36-8c14-03068219a542";
+
         // ---- Custom parameters (Goo wrappers) -------------------------------
         public const string ParamAeroDomain = "1d55a0c3-7859-404b-afaf-78041225e9ae";
         public const string ParamBoundaryCondition = "01a6ff25-56bf-492b-9c4d-a64e3ff7c0eb";
@@ -84,15 +110,6 @@ namespace AeroGH.Core
         public const string ParamFieldResult = "72344e07-2def-4e05-983c-c42987609f0d";
         public const string ParamAeroSettings = "95574cbd-eb9d-453b-8ce4-debca29cf106";
         public const string ParamResiduals = "5873efc9-cf11-4b38-869e-8c87ae835331";
-
-        // ---- Reserved for future use ----------------------------------------
-        // f70f7ed4-59b0-453b-944f-4abfeb4e31df
-        // 7ecb2b0d-7ec2-42cf-8b16-eb2991aa9889
-        // 57a8cbf4-7923-4a28-8538-793ccd356242
-        // 6436c21e-bc32-41fe-b897-66f663267ed7
-        // e75af0cf-bc91-4992-b5ff-6e5641186411
-        // e38f571c-4f19-4eee-ad25-a765f6da41e4
-        // 226aba15-a319-4814-a8e6-fd3774ed377d
 
         /// <summary>Convenience converter for component <c>ComponentGuid</c> overrides.</summary>
         public static Guid Parse(string value) => new Guid(value);

@@ -17,6 +17,9 @@ namespace AeroGH.Engines.Common
     {
         public const string FluidX3dRoot = "fluidx3d.root";
 
+        /// <summary>An explicit C++ compiler, for when the one to use is not the one on PATH.</summary>
+        public const string FluidX3dCompiler = "fluidx3d.compiler";
+
         private static readonly object Gate = new object();
         private static Dictionary<string, string> _cache;
 

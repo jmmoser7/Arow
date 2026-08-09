@@ -1,4 +1,4 @@
-using Grasshopper.Kernel;
+﻿using Grasshopper.Kernel;
 using AeroGH.Core;
 using AeroGH.Core.Model;
 using AeroGH.Goo;
@@ -49,7 +49,6 @@ namespace AeroGH.Components.Boundary
             da.SetData(0, new GH_BoundaryCondition(bc));
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("ABL");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.AblInflow);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

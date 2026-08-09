@@ -7,7 +7,9 @@ changing it means re-running the golden gate (see [ARCHITECTURE.md](ARCHITECTURE
 
 ## Golden rules
 1. Every component inherits `AeroGH.Core.AeroComponentBase` (sync) or
-   `AeroGH.Core.AeroAsyncComponentBase` (long engine runs).
+   `AeroGH.Core.AeroAsyncComponentBase` (long engine runs). Exception: dropdown
+   pickers under `00 | Lists` subclass `Grasshopper.Kernel.Special.GH_ValueList`
+   via `AeroGH.Components.ValueLists.AeroValueList` — they are not solve components.
 2. Never generate GUIDs. Use a constant from `AeroGH.Core.GuidRegistry`.
 3. Category is always `AeroCategories.Tab`; subcategory is one of the `AeroCategories.*`
    panel constants (passed via the base constructor's `subCategory` argument).
@@ -25,6 +27,12 @@ changing it means re-running the golden gate (see [ARCHITECTURE.md](ARCHITECTURE
    stubs, call `ReportStub()` in the solve body.
 9. Adding a named input is safe; renaming or removing one breaks saved definitions. New
    inputs land as `InputTier.Optional` with a default that reproduces the old behaviour.
+
+## Value lists (`00 | Lists`)
+Discrete string choices (engine, turbulence, field name, boundary type, …) live as
+custom `GH_ValueList` subclasses in `Components/ValueLists/`. They emit the exact
+strings existing parsers already accept and wire into free-text inputs. Prefer adding
+a new list there over inventing a parallel vocabulary on a component.
 
 ## Types you build against (in `AeroGH.Core` / `AeroGH.Core.Model`)
 - Enums: `SolverEngine`, `StudyType`, `SteadyStrategy`, `DomainKind`, `BoundaryKind`,

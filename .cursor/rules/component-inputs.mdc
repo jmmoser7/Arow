@@ -1,32 +1,47 @@
 ---
-description: Input/output design rules for AeroGH Grasshopper components
-globs: Components/**/*.cs,Core/Aero*.cs,Engines/**/*Component.cs
+description: Declaring component inputs and outputs on AeroGH's disclosure hierarchy
+globs: Components/**/*.cs,Core/Aero*.cs
 alwaysApply: false
 ---
 
-# Expose inputs, do not hide them
+# Inputs live on a disclosure hierarchy, not a visible/hidden switch
 
-At this stage of development, **add more inputs, not fewer**. Consolidation is a
-later iteration. A knob the user cannot reach is a knob that does not exist.
+`AeroComponentBase` is a ZUI component, modelled on Rhino.Inside.Revit's
+`ZuiComponent`. Every declared parameter is reachable:
 
-## Default to Primary
+- **`InputTier.Primary`** is on the capsule from the moment the component is
+  placed. This is the spine: the answers that have no defensible default.
+- **`InputTier.Optional`** is revealed by the ZUI **`+`** zipper, by the
+  right-click list, or by *Show all parameters*. It carries a **`-`** once
+  revealed, and never renders on a fresh component.
 
-`InputTier.Primary` is the default choice. Use `InputTier.Optional` only when the
-input is genuinely rare, and only after confirming on a canvas screenshot that
-the right-click "Show inputs" menu reveals it and the revealed param survives a
-save/reload cycle.
+**Declaration order is disclosure order.** The `+` in a gap offers the first
+undisclosed parameter whose declared position falls in that gap, so the stack is
+always in declared order regardless of what the user reveals. Declare
+parameters in the order you want them revealed.
 
 ```csharp
-// BAD - a new physics knob nobody will find
-inputs.AddNumber("Kinematic Viscosity", "nu", "...", InputTier.Optional, 1.5e-5);
+// The two answers nobody can default.
+inputs.AddText("Engine", "E", "...", InputTier.Primary, "OpenFOAM");
+inputs.AddText("Study Type", "Study", "...", InputTier.Primary, "wind");
 
-// GOOD - visible on the capsule
-inputs.AddNumber("Kinematic Viscosity", "nu", "...", InputTier.Primary, 1.5e-5);
+// Real knobs with real defaults, one "+" click away.
+inputs.AddNumber("Kinematic Viscosity", "Nu", "...", InputTier.Optional, 1.5e-5);
+inputs.AddNumber("Air Density", "Rho", "...", InputTier.Optional, 1.225);
 ```
 
-## Read inputs by name, never by index
+## Add more inputs, not fewer
 
-Hidden or reordered params shift indices. Use the base-class helpers.
+Consolidation is a later iteration. Expose the knob. `Optional` is not hiding
+it — it is one zipper click away and the choice is saved in the file.
+
+Do **not** flatten everything to `Primary`. A component with no secondary
+parameters has no `+`, which is how the disclosure mechanism ends up looking
+broken even when it works.
+
+## Read by name, never by index
+
+Any parameter can be absent, so indices shift.
 
 ```csharp
 // BAD
@@ -42,8 +57,23 @@ An input with a sensible persistent default lets the component solve unwired.
 Unwired is a state, not an error: use `RequireInput` for genuinely required
 inputs so the capsule reads "needs X" instead of turning red.
 
-## Changing the input surface
+## Verifying a change to the input surface
 
-Adding, removing or renaming inputs changes what a saved `.gh` will restore.
-After any such change, re-run and re-capture `TestCaseOne.gh` per the
-verify-in-grasshopper rule, and confirm the param appears on the capsule.
+Adding, removing or renaming a parameter changes what a saved `.gh` restores.
+`Read` reconciles against the current declaration: it drops parameters this
+build no longer declares (unless wired) and restores missing **Primary** ones. A
+missing secondary parameter is left alone, because that is the user's choice.
+
+After any such change, per the verify-in-grasshopper rule:
+
+```powershell
+. .\Tests\LiveBench\Gh-Bridge.ps1
+Start-GhBridge -Reinstall
+# Every component: default set, "+" positions, and what Show all reveals.
+Invoke-GhPy (Get-Content .\Tests\LiveBench\zui_audit.py -Raw)
+# Read the PNG back; zippers need zoom >= 6.
+Invoke-GhPy (Get-Content .\Tests\LiveBench\zui_shot.py -Raw)
+```
+
+A component with secondary parameters but no `+` anywhere has unreachable
+inputs. That is a bug, and `zui_audit.py` exists to catch it.

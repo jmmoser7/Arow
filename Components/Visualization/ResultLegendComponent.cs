@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Grasshopper.Kernel;
 using AeroGH.Core;
 
@@ -52,7 +52,6 @@ namespace AeroGH.Components.Visualization
             da.SetDataList(2, new List<double> { legend.Min, legend.Max });
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Legend");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.ResultLegend);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

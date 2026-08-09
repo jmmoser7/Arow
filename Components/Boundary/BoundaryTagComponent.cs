@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Grasshopper.Kernel;
 using Rhino.Geometry;
 using AeroGH.Core;
@@ -60,7 +60,6 @@ namespace AeroGH.Components.Boundary
             da.SetData(0, new GH_BoundaryCondition(bc));
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("BTag");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.BoundaryTag);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

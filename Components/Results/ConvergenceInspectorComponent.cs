@@ -1,4 +1,4 @@
-using Grasshopper;
+﻿using Grasshopper;
 using Grasshopper.Kernel;
 using Grasshopper.Kernel.Data;
 using Grasshopper.Kernel.Types;
@@ -77,7 +77,6 @@ namespace AeroGH.Components.Results
             da.SetData(2, text);
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("ConvInspect");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.ConvergenceInspector);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

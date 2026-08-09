@@ -142,6 +142,47 @@ function Invoke-GhSolveWait {
   return $false
 }
 
+function Build-AeroWorkflow {
+  # Author a complete definition for one engine and save it, then open it.
+  param(
+    [ValidateSet('OpenFOAM', 'FluidX3D')][string]$Engine = 'OpenFOAM',
+    [Parameter(Mandatory = $true)][string]$Path,
+    [double]$Speed = 8.0,
+    [int]$Iterations = 400,
+    [int]$Cores = 4,
+    [int]$CellsAcross = 10,
+    [string]$Preset = 'fast'
+  )
+
+  $cfg = @{
+    engine      = $Engine
+    name        = [IO.Path]::GetFileNameWithoutExtension($Path)
+    savePath    = $Path
+    speed       = $Speed
+    iterations  = $Iterations
+    cores       = $Cores
+    cellsAcross = $CellsAcross
+    preset      = $Preset
+    building    = @(20.0, 15.0, 12.0)
+  }
+  # No BOM: IronPython's json module treats one as garbage before the object.
+  $cfgPath = Join-Path $script:GhRoot 'workflow.json'
+  [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json),
+    (New-Object System.Text.UTF8Encoding $false))
+
+  $code = Get-Content (Join-Path $PSScriptRoot 'build_workflow.py') -Raw
+  $r = Invoke-GhPy $code -TimeoutSec 300
+  foreach ($n in $r.notes) { Write-Host "  note: $n" }
+  if (-not $r.saved) { throw "Builder did not save to $Path" }
+  Write-Host "Built $Engine workflow -> $Path" -ForegroundColor Green
+
+  # The builder authors a fresh GH_Document and writes it to disk. Open it so the
+  # live session (and canvas captures) show the same definition that was just saved,
+  # not an empty editor.
+  Open-GhFile -GhFile $Path | Out-Null
+  return $r
+}
+
 function Get-GhReport {
   param([int]$TimeoutSec = 120)
   return Invoke-GhPy 'result = bridge.describe()' -TimeoutSec $TimeoutSec

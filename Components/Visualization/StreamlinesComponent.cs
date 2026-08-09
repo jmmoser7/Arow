@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Grasshopper.Kernel;
 using Rhino.Geometry;
 using AeroGH.Core;
@@ -90,7 +90,6 @@ namespace AeroGH.Components.Visualization
             da.SetDataList(1, colours);
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Stream");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.Streamlines);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

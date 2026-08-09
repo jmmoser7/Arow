@@ -34,7 +34,7 @@ namespace AeroGH.Components.Buoyancy
 
         protected override void AeroSolveInstance(IGH_DataAccess da) => ReportStub();
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Buoyancy");
+        protected override System.Drawing.Bitmap Icon => StubIcon("Buoyancy");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.BuoyancySimulation);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

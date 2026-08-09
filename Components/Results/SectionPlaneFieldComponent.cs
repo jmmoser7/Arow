@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Grasshopper.Kernel;
 using Rhino.Geometry;
@@ -88,7 +88,6 @@ namespace AeroGH.Components.Results
             }
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("SecField");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.SectionPlaneField);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

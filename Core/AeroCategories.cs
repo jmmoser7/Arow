@@ -10,8 +10,9 @@ namespace AeroGH.Core
         public const string Tab = "AeroGH";
 
         // Panels are ordered with a numeric prefix so the Grasshopper ribbon renders
-        // them in pipeline order (domain -> BCs -> mesh -> solve -> post) instead of
-        // alphabetically.
+        // them in pipeline order (pickers -> domain -> BCs -> mesh -> solve -> post)
+        // instead of alphabetically.
+        public const string Lists = "00 | Lists";
         public const string Geometry = "01 | Geometry";
         public const string Boundary = "02 | Boundary";
         public const string Meshing = "03 | Meshing";

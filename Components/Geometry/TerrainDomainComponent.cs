@@ -26,7 +26,7 @@ namespace AeroGH.Components.Geometry
 
         protected override void AeroSolveInstance(IGH_DataAccess da) => ReportStub();
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Terrain");
+        protected override System.Drawing.Bitmap Icon => StubIcon("Terrain");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.TerrainDomain);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

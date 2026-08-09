@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Grasshopper.Kernel;
 using Grasshopper.Kernel.Types;
@@ -120,7 +120,6 @@ namespace AeroGH.Components.Results
             }
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("SurfField");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.SurfaceField);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

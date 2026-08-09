@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Grasshopper.Kernel;
 using Rhino.Geometry;
@@ -97,7 +97,6 @@ namespace AeroGH.Components.Geometry
             da.SetData(2, axis.ToNurbsCurve());
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("WindCyl");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.WindDomainCylindrical);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

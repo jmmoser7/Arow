@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Grasshopper.Kernel;
@@ -92,7 +92,6 @@ namespace AeroGH.Components.Utilities
             da.SetData(1, status);
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Cases");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.CaseManager);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

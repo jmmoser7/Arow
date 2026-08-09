@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Grasshopper.Kernel;
 using Rhino.Geometry;
@@ -98,19 +98,20 @@ namespace AeroGH.Components.Geometry
         private static List<double> ComputeClearances(AeroDomain domain, BoundingBox geomBounds, double buildingHeight)
         {
             // Always measure clearances from geometry vs domain bounds when possible.
-            // PaddingFactors are recommendations for ValidateClearances — returning them
+            // PaddingFactors are recommendations for ValidateClearances â€” returning them
             // here made the validation tautological (applied == recommended) and ignored
             // wind-aligned extents.
             if (!geomBounds.IsValid || !domain.Bounds.IsValid)
             {
-                if (domain.PaddingFactors != null && domain.PaddingFactors.Length >= 4 && buildingHeight > 0)
+                // PaddingFactors are world-unit clearances applied when the domain was built.
+                if (domain.PaddingFactors != null && domain.PaddingFactors.Length >= 4)
                 {
                     return new List<double>
                     {
-                        domain.PaddingFactors[0] * buildingHeight,
-                        domain.PaddingFactors[1] * buildingHeight,
-                        domain.PaddingFactors[2] * buildingHeight,
-                        domain.PaddingFactors[3] * buildingHeight,
+                        domain.PaddingFactors[0],
+                        domain.PaddingFactors[1],
+                        domain.PaddingFactors[2],
+                        domain.PaddingFactors[3],
                     };
                 }
                 return new List<double> { 0, 0, 0, 0 };
@@ -181,26 +182,43 @@ namespace AeroGH.Components.Geometry
 
             var names = new[] { "upstream", "downstream", "lateral", "top" };
 
-            // The domain records six factors (upstream, downstream, left, right, top, below);
-            // clearances are measured on four axes, with the tightest of the two sides used
-            // for "lateral".
+            // PaddingFactors from Wind Domain Box are world-unit clearances actually applied.
+            // Without them, fall back to COST 732 / AIJ multiples of building height.
             double[] recommended;
             if (paddingFactors != null && paddingFactors.Length >= 6)
-                recommended = new[] { paddingFactors[0], paddingFactors[1], Math.Min(paddingFactors[2], paddingFactors[3]), paddingFactors[4] };
+            {
+                recommended = new[]
+                {
+                    paddingFactors[0],
+                    paddingFactors[1],
+                    Math.Min(paddingFactors[2], paddingFactors[3]),
+                    paddingFactors[4],
+                };
+            }
             else if (paddingFactors != null && paddingFactors.Length >= 4)
+            {
                 recommended = paddingFactors;
+            }
             else
-                recommended = new[] { 5.0, 15.0, 5.0, 5.0 };
+            {
+                recommended = new[]
+                {
+                    5.0 * buildingHeight,
+                    15.0 * buildingHeight,
+                    5.0 * buildingHeight,
+                    5.0 * buildingHeight,
+                };
+            }
 
             for (var i = 0; i < 4; i++)
             {
-                var minRecommended = recommended[i] * buildingHeight * 0.9;
+                var minRecommended = recommended[i] * 0.9;
                 if (clearances[i] < minRecommended)
-                    warnings.Add($"Clearance {names[i]} ({clearances[i]:F1}) is below recommended (~{recommended[i]:F0}× building height).");
+                    warnings.Add(
+                        $"Clearance {names[i]} ({clearances[i]:F1}) is below recommended (~{recommended[i]:F1} model units).");
             }
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("DomInspect");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.DomainInspector);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

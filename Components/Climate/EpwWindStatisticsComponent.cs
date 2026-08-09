@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -122,7 +122,6 @@ namespace AeroGH.Components.Climate
         private static bool TryParseDouble(string text, out double value)
             => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("EPWWind");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.EpwWindStatistics);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

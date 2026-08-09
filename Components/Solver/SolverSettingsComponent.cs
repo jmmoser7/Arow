@@ -1,4 +1,4 @@
-using Grasshopper.Kernel;
+﻿using Grasshopper.Kernel;
 using AeroGH.Core;
 using AeroGH.Core.Model;
 using AeroGH.Goo;
@@ -14,6 +14,9 @@ namespace AeroGH.Components.Solver
 
         protected override void RegisterAeroInputs(AeroInputs inputs)
         {
+            // Which engine and which question are the two answers nobody can default;
+            // everything below is a defensible default the user reveals with the "+" when
+            // they need it. Declaration order is the disclosure order.
             inputs.AddText("Engine", "E", "CFD engine: OpenFOAM, OpenLB, FluidX3D, or FFD.",
                            InputTier.Primary, "OpenFOAM");
             inputs.AddText("Turbulence Model", "Turb", "Turbulence closure (e.g. kOmegaSST).",
@@ -21,7 +24,7 @@ namespace AeroGH.Components.Solver
             inputs.AddText("Scheme Preset", "Sch", "Numerical scheme preset: robust, balanced, or accurate.",
                            InputTier.Optional, "balanced");
             inputs.AddText("Study Type", "Study", "Study category: wind, transient, buoyancy, or ventilation.",
-                           InputTier.Optional, "wind");
+                           InputTier.Primary, "wind");
 
             // The fluid used to be a constant buried in the OpenFOAM writer. A lattice engine
             // derives its whole unit system from it, so it has to be stated once here and
@@ -86,7 +89,6 @@ namespace AeroGH.Components.Solver
             da.SetData(0, new GH_SolverConfig(solver));
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("SolverSet");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.SolverSettings);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

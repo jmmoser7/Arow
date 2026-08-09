@@ -1,4 +1,4 @@
-using Grasshopper.Kernel;
+﻿using Grasshopper.Kernel;
 using AeroGH.Core;
 
 namespace AeroGH.Components.Utilities
@@ -72,7 +72,6 @@ namespace AeroGH.Components.Utilities
             }
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Template");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.TemplateLoader);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

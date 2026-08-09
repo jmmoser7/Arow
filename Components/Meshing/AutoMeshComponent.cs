@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -28,11 +28,14 @@ namespace AeroGH.Components.Meshing
                            "Cost roughly triples from draft to balanced and again to fine.",
                            InputTier.Primary, "balanced");
 
+            // Resolution and engine stay on the capsule. FluidX3D has no other accuracy
+            // dial, and a hidden Engine input is how a definition silently stays on
+            // OpenFOAM when the user thought they switched.
             inputs.AddInteger("Cells Across Building", "N",
                               "Cells spanning the narrowest building at the refined surface level. " +
                               "COST 732 asks for at least 10 in the region of interest. This is the " +
                               "accuracy dial; it overrides the preset's cell size.",
-                              InputTier.Optional);
+                              InputTier.Primary);
             inputs.AddNumber("Target Cell Size", "S",
                              "Background cell size in model units. Overrides both the preset and " +
                              "Cells Across Building. Halving it multiplies the cell count by eight.",
@@ -52,8 +55,8 @@ namespace AeroGH.Components.Meshing
                               InputTier.Optional, GH_ParamAccess.list);
             inputs.AddText("Project Directory", "P", "Root folder for case directories.",
                            InputTier.Optional);
-            inputs.AddText("Engine", "E", "CFD engine name (e.g. OpenFOAM).",
-                           InputTier.Optional, "OpenFOAM");
+            inputs.AddText("Engine", "E", "CFD engine name (e.g. OpenFOAM or FluidX3D).",
+                           InputTier.Primary, "OpenFOAM");
         }
 
         protected override void RegisterAeroOutputs(AeroOutputs outputs)
@@ -68,7 +71,6 @@ namespace AeroGH.Components.Meshing
 
         protected override AeroWorker CreateWorker() => new AutoMeshWorker();
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("AutoMesh");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.AutoMesh);
         public override GH_Exposure Exposure => GH_Exposure.primary;
 

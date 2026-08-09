@@ -1,4 +1,4 @@
-using Grasshopper.Kernel;
+﻿using Grasshopper.Kernel;
 using Grasshopper.Kernel.Types;
 using Rhino.Geometry;
 using AeroGH.Core;
@@ -60,7 +60,6 @@ namespace AeroGH.Components.Meshing
             da.SetData(0, new GH_ObjectWrapper(region));
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("RefRegion");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.RefinementRegion);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

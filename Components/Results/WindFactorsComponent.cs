@@ -25,7 +25,7 @@ namespace AeroGH.Components.Results
 
         protected override void AeroSolveInstance(IGH_DataAccess da) => ReportStub();
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("WindFac");
+        protected override System.Drawing.Bitmap Icon => StubIcon("WindFac");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.WindFactors);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

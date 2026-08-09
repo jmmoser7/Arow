@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Grasshopper.Kernel;
 using Rhino.Geometry;
 using AeroGH.Core;
@@ -18,7 +18,7 @@ namespace AeroGH.Components.Boundary
         {
             inputs.AddGeometry("Surfaces", "S", "Surfaces to assign.", InputTier.Primary, GH_ParamAccess.list);
             inputs.AddNumber("Temperature", "T", "Fixed temperature in Kelvin.", InputTier.Optional, 293.15);
-            inputs.AddNumber("Heat Flux", "Q", "Heat flux in W/m².", InputTier.Optional);
+            inputs.AddNumber("Heat Flux", "Q", "Heat flux in W/mÂ².", InputTier.Optional);
             inputs.AddText("Mode", "M", "Thermal mode: fixedT, heatFlux, or adiabatic.", InputTier.Optional, "fixedT");
         }
 
@@ -59,7 +59,6 @@ namespace AeroGH.Components.Boundary
             da.SetData(0, new GH_BoundaryCondition(bc));
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Thermal");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.ThermalBoundary);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

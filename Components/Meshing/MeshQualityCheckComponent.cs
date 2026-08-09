@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Grasshopper.Kernel;
 using AeroGH.Core;
 using AeroGH.Core.Model;
@@ -61,7 +61,6 @@ namespace AeroGH.Components.Meshing
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Warning, "Mesh failed quality checks.");
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("MeshQC");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.MeshQualityCheck);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -67,7 +67,6 @@ namespace AeroGH.Components.Solver
 
         protected override AeroWorker CreateWorker() => new WindWorker();
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Wind");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.WindSimulation);
         public override GH_Exposure Exposure => GH_Exposure.primary;
 

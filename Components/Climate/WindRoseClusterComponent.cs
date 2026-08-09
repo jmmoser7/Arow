@@ -27,7 +27,7 @@ namespace AeroGH.Components.Climate
 
         protected override void AeroSolveInstance(IGH_DataAccess da) => ReportStub();
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("RoseCluster");
+        protected override System.Drawing.Bitmap Icon => StubIcon("RoseCluster");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.WindRoseCluster);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

@@ -1,4 +1,4 @@
-using Grasshopper.Kernel;
+﻿using Grasshopper.Kernel;
 using AeroGH.Core;
 using AeroGH.Core.Model;
 using AeroGH.Goo;
@@ -14,14 +14,16 @@ namespace AeroGH.Components.Solver
 
         protected override void RegisterAeroInputs(AeroInputs inputs)
         {
+            // Budget and stopping rule are on the capsule; the rest is disclosed with the
+            // "+" in declaration order.
             inputs.AddInteger("Cores", "C", "CPU cores for decomposition (OpenFOAM track).",
                               InputTier.Primary, 4);
             inputs.AddInteger("GPU Device", "GPU", "GPU device index for LBM engines (-1 = CPU).",
                               InputTier.Optional, -1);
             inputs.AddInteger("Max Iterations", "MaxIt", "Maximum solver iterations before stopping.",
-                              InputTier.Optional, 1000);
+                              InputTier.Primary, 1000);
             inputs.AddNumber("Convergence Criterion", "Conv", "Residual threshold for convergence.",
-                             InputTier.Optional, 1e-4);
+                             InputTier.Primary, 1e-4);
             inputs.AddInteger("Write Interval", "Write", "Iterations between field writes.",
                               InputTier.Optional, 100);
 
@@ -102,7 +104,6 @@ namespace AeroGH.Components.Solver
             da.SetData(0, new GH_RunConfig(run));
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("RunSet");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.RunSettings);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }

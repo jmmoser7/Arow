@@ -154,9 +154,21 @@ namespace AeroGH.Core
             },
             new Rule
             {
-                Pattern = new Regex(@"mpi|dll.*mismatch|libmpi", RegexOptions.IgnoreCase),
+                // Word-boundary on mpi: the bare substring also matches "compilation", which
+                // is how a FluidX3D g++ failure was reported as an MPI problem.
+                Pattern = new Regex(@"\bmpi\b|dll.*mismatch|\blibmpi\b", RegexOptions.IgnoreCase),
                 Summary = "Parallel (MPI) run failed.",
                 Suggestions = new[] { "Set cores to 1 to run serially, or reinstall the matching MPI runtime." },
+            },
+            new Rule
+            {
+                Pattern = new Regex(@"cannot execute ['`]?as['`]?|collect2:|ld:.*cannot find|g\+\+.*fatal error", RegexOptions.IgnoreCase),
+                Summary = "The FluidX3D C++ build failed.",
+                Suggestions = new[]
+                {
+                    "Confirm Install Engines sees a MinGW/MSYS2 g++ with its bin directory intact (as.exe next to g++.exe).",
+                    "On Windows, AeroGH prepends the compiler's folder to PATH for the build; a broken toolchain install still fails here.",
+                },
             },
             new Rule
             {

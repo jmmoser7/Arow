@@ -1,4 +1,4 @@
-using Grasshopper.Kernel;
+﻿using Grasshopper.Kernel;
 using AeroGH.Core;
 
 namespace AeroGH.Components.Utilities
@@ -38,7 +38,6 @@ namespace AeroGH.Components.Utilities
             da.SetDataList(1, diagnosis.Suggestions);
         }
 
-        protected override System.Drawing.Bitmap Icon => AeroIcons.Get("Diag");
         public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.Diagnostics);
         public override GH_Exposure Exposure => GH_Exposure.primary;
     }
