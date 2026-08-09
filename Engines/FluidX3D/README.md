@@ -153,6 +153,16 @@ Geometry is voxelised straight from the STL with an explicit scale and offset, s
 building at (120, 40, 0) in Rhino lands on the lattice cell that covers (120, 40, 0) —
 no auto-fit, no silent recentring.
 
+Two things to know about voxelisation. The bridge nudges the scene by a few centimetres,
+a different fraction of a cell on each axis: FluidX3D counts triangle crossings along a
+ray from each cell centre and double-counts a hit that lands exactly on the edge shared
+by two triangles, which is precisely what happens to a square axis-aligned building whose
+top quad is split along a diagonal that runs through a line of cell centres — the result
+is a slot cut through the building. The nudge makes that impossible and is far below one
+voxel. Separately, FluidX3D's own crossing test drops the last cell along each ray, so
+solids come out about one cell short on one face. Neither is worth designing around; both
+are inside the error you already accept by voxelising at all.
+
 ## Troubleshooting
 
 **"does not carry the AeroGH bridge setup"** — the probe found the executable but no

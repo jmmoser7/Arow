@@ -191,6 +191,7 @@ namespace AeroGH.Engines.FluidX3D
             var endTime = run.EndTime ?? 0.0;
             var residuals = new Residuals();
             FluidX3dStatus latest = null;
+            FluidX3dStatus ready = null;
             string engineError = null;
 
             void OnLine(string line)
@@ -207,7 +208,13 @@ namespace AeroGH.Engines.FluidX3D
                         return;
 
                     case FluidX3dStatus.StatusKind.Ready:
+                        ready = status;
                         latest = status;
+                        // The time step is derived, not chosen, so it is the first thing
+                        // to check when a run turns out to cover less time than expected.
+                        sink.Log($"FluidX3D lattice: {status.CellCount:N0} cells at " +
+                                 $"{status.CellSize:0.###} m, dt {status.TimeStep:0.#####} s, " +
+                                 $"tau {status.Tau:0.####}");
                         sink.Report(0.05, status.ToDisplayString());
                         return;
 
@@ -259,7 +266,7 @@ namespace AeroGH.Engines.FluidX3D
             }
 
             residuals.Verdict = result.Cancelled ? ConvergenceVerdict.Unknown : ConvergenceVerdict.Converged;
-            residuals.Message = BuildSummary(latest, result.Cancelled, stream.FramesRead);
+            residuals.Message = BuildSummary(latest, ready, result.Cancelled, stream.FramesRead);
             monitor?.ReportResiduals(residuals);
             monitor?.Report(1.0, result.Cancelled ? "Stopped" : "Finished");
 
@@ -278,14 +285,23 @@ namespace AeroGH.Engines.FluidX3D
             return 0.5;
         }
 
-        private static string BuildSummary(FluidX3dStatus latest, bool cancelled, int framesRead)
+        private static string BuildSummary(
+            FluidX3dStatus latest,
+            FluidX3dStatus ready,
+            bool cancelled,
+            int framesRead)
         {
             var verb = cancelled ? "Stopped" : "Completed";
             if (latest == null)
                 return $"{verb} before the solver reported any steps.";
 
-            return $"{verb} after {latest.Step:N0} steps ({latest.Time:0.##} s simulated, " +
-                   $"{framesRead:N0} live frames, peak {latest.MaxSpeed:0.##} m/s).";
+            var summary = $"{verb} after {latest.Step:N0} steps ({latest.Time:0.##} s simulated, " +
+                          $"{framesRead:N0} live frames, peak {latest.MaxSpeed:0.##} m/s).";
+
+            if (ready != null && ready.TimeStep > 0)
+                summary += $" Lattice {ready.CellSize:0.###} m, time step {ready.TimeStep:0.#####} s.";
+
+            return summary;
         }
 
         private static void PopulateCaseMetadata(CaseHandle caseHandle, FluidX3dStatus latest)

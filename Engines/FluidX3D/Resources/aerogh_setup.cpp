@@ -208,12 +208,22 @@ void main_setup() {
 	// Voxelise the scene. The STL is exported in model units, so scaling by 1/dx and
 	// shifting by the domain origin lands every triangle on its exact lattice cell
 	// (lattice coordinates are cell indices; cell i spans [i-0.5, i+0.5]).
+	//
+	// The three epsilons are not cosmetic. Voxelisation casts a ray from every cell
+	// centre and counts triangle crossings, and the crossing test treats a hit exactly
+	// on a shared triangle edge as belonging to both triangles. An axis-aligned box —
+	// which is what most buildings are — has its top and bottom quads split along a
+	// diagonal, and if the box is square that diagonal runs straight through a line of
+	// cell centres: those cells count two crossings instead of one and come out hollow,
+	// slicing a slot through the building. Nudging the scene by a different fraction of
+	// a cell on each axis (a few centimetres at any sane resolution, far below one
+	// voxel) means no ray can land on an edge.
 	if(aerogh_file_exists(geometry_path)) {
 		const float scale = 1.0f / si_dx;
 		const float3 offset = float3(
-			-domain_min_x * scale - 0.5f,
-			-domain_min_y * scale - 0.5f,
-			-domain_min_z * scale - 0.5f);
+			-domain_min_x * scale - 0.5f + 0.0137f,
+			-domain_min_y * scale - 0.5f + 0.0091f,
+			-domain_min_z * scale - 0.5f + 0.0113f);
 		Mesh* mesh = read_stl(geometry_path, scale, float3x3(1.0f), offset);
 		lbm.voxelize_mesh_on_device(mesh, TYPE_S);
 		delete mesh;
