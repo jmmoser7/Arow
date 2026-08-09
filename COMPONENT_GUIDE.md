@@ -25,8 +25,9 @@ changing it means re-running the golden gate (see [ARCHITECTURE.md](ARCHITECTURE
    do, ask `provider.Capabilities.Explain(intent)` and surface the notes.
 8. Wrap risky work in try/catch and report via `AeroDiagnostics.Translate(...)`. For
    stubs, call `ReportStub()` in the solve body.
-9. Adding a named input is safe; renaming or removing one breaks saved definitions. New
-   inputs land as `InputTier.Optional` with a default that reproduces the old behaviour.
+9. Adding a named input is safe. Renaming one needs `AeroInputDef.FormerNames` so wired
+   parameters migrate on load; removing one drops unwired copies and leaves wired orphans.
+   New inputs land as `InputTier.Optional` with a default that reproduces the old behaviour.
 
 ## Value lists (`00 | Lists`)
 Discrete string choices (engine, turbulence, field name, boundary type, …) live as

@@ -63,6 +63,8 @@ Adding, removing or renaming a parameter changes what a saved `.gh` restores.
 `Read` reconciles against the current declaration: it drops parameters this
 build no longer declares (unless wired) and restores missing **Primary** ones. A
 missing secondary parameter is left alone, because that is the user's choice.
+Renames should set `AeroInputDef.FormerNames` so a wired old name migrates in
+place instead of leaving a duplicate Primary slot.
 
 After any such change, per the verify-in-grasshopper rule:
 
