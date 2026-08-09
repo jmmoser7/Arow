@@ -18,11 +18,11 @@ namespace AeroGH.Core.Model
         public BoundingBox Bounds { get; set; }
 
         /// <summary>
-        /// The frame the box was built in: X along the flow, Y lateral, Z up. Null when the
-        /// domain is only known as an axis-aligned box, in which case <see cref="Bounds"/>
-        /// is the domain. Meshing writes the domain in this frame, so a wind direction that
-        /// is not a multiple of 90 degrees no longer meshes the (much larger) world-aligned
-        /// bounding box of a rotated tunnel.
+        /// The wind frame the domain was built in: X along the flow (downwind from the
+        /// upstream face), Y lateral, Z up. Set for both box and cylindrical domains so
+        /// rotating the Base Plane rotates the analysis wind with the geometry. Null when
+        /// the domain is only known as an axis-aligned box, in which case <see cref="Bounds"/>
+        /// is the domain. Oriented box meshing also needs <see cref="LocalExtents"/>.
         /// </summary>
         public Plane? Frame { get; set; }
 

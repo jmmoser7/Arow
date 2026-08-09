@@ -172,7 +172,7 @@ namespace AeroGH.Engines.FluidX3D
         }
 
         private static Vector3d FlowDirection(CaseIntent intent)
-            => BoundaryResolver.FlowDirection(intent?.PrimaryInflow());
+            => BoundaryResolver.FlowDirection(intent?.PrimaryInflow(), intent?.Domain);
 
         private static double Gigabytes(double bytes) => bytes / (1024.0 * 1024.0 * 1024.0);
     }

@@ -946,10 +946,14 @@ namespace AeroGH.Engines.OpenFoam
                 switch (bc.Kind)
                 {
                     case BoundaryKind.AblInflow:
-                        var dir = FlowDirection(bc);
+                        // Prefer the domain-driven flow stored on the patch: rotating the
+                        // wind domain must rotate the ABL flowDirection with it.
+                        var dir = patch.FlowDirection ?? FlowDirection(bc);
                         return AblInletVelocity(bc, dir);
                     case BoundaryKind.UniformInflow:
-                        var u = InletVelocity(bc);
+                        var flow = patch.FlowDirection ?? FlowDirection(bc);
+                        GeometryMath.TryNormalize(ref flow);
+                        var u = flow * bc.ReferenceSpeed;
                         return $"type            fixedValue;\n        value           uniform ({F(u.X)} {F(u.Y)} {F(u.Z)});";
                     case BoundaryKind.Outlet:
                         return "type            pressureInletOutletVelocity;\n        value           uniform (0 0 0);";
@@ -1049,7 +1053,8 @@ namespace AeroGH.Engines.OpenFoam
 
         private static string AblInletVelocity(BoundaryCondition bc, Vector3d dir)
         {
-            var u = InletVelocity(bc);
+            GeometryMath.TryNormalize(ref dir);
+            var u = dir * (bc?.ReferenceSpeed ?? 0.0);
             return "type            atmBoundaryLayerInletVelocity;\n" +
                    $"        Uref            {F(bc.ReferenceSpeed)};\n" +
                    $"        Zref            {F(bc.ReferenceHeight)};\n" +
@@ -1077,8 +1082,6 @@ namespace AeroGH.Engines.OpenFoam
         }
 
         private static Vector3d FlowDirection(BoundaryCondition bc) => BoundaryResolver.FlowDirection(bc);
-
-        private static Vector3d InletVelocity(BoundaryCondition bc) => BoundaryResolver.InletVelocity(bc);
 
         private static double EstimateK(BoundaryCondition bc) => AblProfile.TurbulentKineticEnergy(bc);
 
@@ -1109,6 +1112,12 @@ namespace AeroGH.Engines.OpenFoam
 
             /// <summary>The user boundary condition driving this patch, if any.</summary>
             public BoundaryCondition Condition { get; set; }
+
+            /// <summary>
+            /// Analysis travel direction for inlet patches, taken from the domain wind frame
+            /// when present so a rotated tunnel does not keep a world-locked velocity.
+            /// </summary>
+            public Vector3d? FlowDirection { get; set; }
         }
 
         /// <summary>
@@ -1143,6 +1152,7 @@ namespace AeroGH.Engines.OpenFoam
                             Name = PatchName(region.Face),
                             IsInlet = true,
                             Condition = resolved.Source,
+                            FlowDirection = layout.FlowDirection,
                         });
                         break;
 
