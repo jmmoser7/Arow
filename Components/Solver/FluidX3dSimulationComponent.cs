@@ -14,7 +14,9 @@ namespace AeroGH.Components.Solver
     {
         public FluidX3dSimulationComponent()
             : base("FluidX3D Simulation", "FX3D",
-                   "Voxelize, compile and run a FluidX3D lattice-Boltzmann wind simulation on the GPU.",
+                   "Voxelize, compile and run a FluidX3D lattice-Boltzmann wind simulation on the GPU. " +
+                   "Preview tier: bounce-back walls only (no wall functions or roughness) — comparative " +
+                   "flow patterns, not comfort certification.",
                    AeroCategories.Solver) { }
 
         protected override void RegisterAeroInputs(AeroInputs inputs)
@@ -272,7 +274,8 @@ namespace AeroGH.Components.Solver
                     _cellCount = _meshHandle.CellCount;
 
                     StatusMessage = Compact(_cellCount) + " cells";
-                    _status = "Result is a time average over the post-washout window, not a converged steady state.";
+                    _status = "Preview tier (bounce-back walls). Result is a time average over the " +
+                              "post-washout window, not a converged steady state.";
                     report(1.0, "Done");
                 }
                 catch (OperationCanceledException)
@@ -310,16 +313,7 @@ namespace AeroGH.Components.Solver
             {
                 var capabilities = provider?.Capabilities;
                 if (capabilities == null) return;
-
-                foreach (var note in capabilities.Explain(setup.ToIntent()))
-                {
-                    AddMessage(
-                        note.Severity == CapabilitySeverity.Warning
-                            ? GH_RuntimeMessageLevel.Warning
-                            : GH_RuntimeMessageLevel.Remark,
-                        note.Message);
-                    _report.Add(note.Message);
-                }
+                ReportCapabilityNotes(capabilities.Explain(setup.ToIntent()), _report);
             }
 
             /// <summary>Cell counts read better as 2.3M than as 2,301,884 on a capsule.</summary>

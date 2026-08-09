@@ -75,18 +75,17 @@ populates the bag cannot drift apart.
 ## Saying what an engine will not do
 
 A case that asks for something the chosen engine cannot deliver must say so before it runs.
-The pattern, used by `AutoMeshComponent` and `WindSimulationComponent`:
+Use `AeroWorker.ReportCapabilityNotes` (or the same severity split on sync components):
 
 ```csharp
-foreach (var note in provider.Capabilities.Explain(setup.ToIntent()))
-{
-    AddRuntimeMessage(
-        note.Severity == CapabilitySeverity.Warning
-            ? GH_RuntimeMessageLevel.Warning
-            : GH_RuntimeMessageLevel.Remark,
-        note.Message);
-}
+ReportCapabilityNotes(provider.Capabilities.Explain(setup.ToIntent()), reportLines);
 ```
+
+- **Warning** — this case asked for something the engine will drop (ABL `z0`, ignored
+  refinements, unsupported boundary kinds). Raise a balloon.
+- **Info** — permanent engine traits (preview tier, no wall functions, time-averaged
+  steady). Put them in the Report / Status / component description. Do **not** raise a
+  Warning that fires on every successful solve regardless of inputs.
 
 This is not decoration. A lattice engine silently ignoring a roughness length or a
 refinement region still produces a full field of plausible numbers, and finding that out

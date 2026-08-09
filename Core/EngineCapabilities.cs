@@ -37,8 +37,12 @@ namespace AeroGH.Core
     /// aerodynamic roughness length, resolve a near-wall layer, or reach a steady state
     /// decides whether its numbers mean anything for the question being asked - and a
     /// backend that cannot do those things still runs happily and still returns plausible
-    /// values. <see cref="Explain"/> exists so that gap arrives as a message on the
-    /// component rather than as a quiet difference in the results.
+    /// values.
+    ///
+    /// <see cref="Explain"/> reports only gaps that depend on the case: something the
+    /// user asked for that this engine will not honour. Permanent engine traits (preview
+    /// tier, no wall functions, time-averaged steady) are Info notes for the report and
+    /// component description — never a Warning that fires on every successful solve.
     /// </summary>
     public sealed class EngineCapabilities
     {
@@ -111,9 +115,13 @@ namespace AeroGH.Core
 
             if (Tier == FidelityTier.Preview)
             {
+                // Identity of the engine, not a fault of the case. Surfaces as a report
+                // line / description, not a Warning balloon.
+                var walls = SupportsWallFunctions
+                    ? "use it to compare options and see flow patterns"
+                    : "bounce-back walls only (no wall functions), so use it to compare options and see flow patterns";
                 notes.Add(new CapabilityNote(CapabilitySeverity.Info,
-                    "This engine is a preview tier: use it to compare options and see flow patterns, " +
-                    "not to certify a comfort criterion."));
+                    $"This engine is a preview tier: {walls}, not to certify a comfort criterion."));
             }
 
             return notes;
@@ -148,6 +156,9 @@ namespace AeroGH.Core
 
         private void ExplainWalls(CaseIntent intent, List<CapabilityNote> notes)
         {
+            // Lack of wall functions is a permanent engine trait (covered by the preview-tier
+            // Info note and the component description). Only warn when this case asks for a
+            // wall treatment the engine will silently drop.
             var inflow = intent.PrimaryInflow();
             var wantsRoughness = inflow != null &&
                                  inflow.Kind == BoundaryKind.AblInflow &&
@@ -159,13 +170,6 @@ namespace AeroGH.Core
                     $"The inflow specifies an aerodynamic roughness of z0 = {inflow.RoughnessZ0:0.###} m, which " +
                     "this engine cannot impose. The ground is treated as a smooth no-slip wall, so the profile " +
                     "will not stay in equilibrium as it crosses the domain and near-ground speeds will be off."));
-            }
-
-            if (!SupportsWallFunctions)
-            {
-                notes.Add(new CapabilityNote(CapabilitySeverity.Warning,
-                    "This engine has no wall functions, so the near-wall layer has to be resolved by the grid. " +
-                    "At urban cell sizes it is not, and surface quantities are indicative only."));
             }
         }
 

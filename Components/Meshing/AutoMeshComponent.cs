@@ -261,16 +261,7 @@ namespace AeroGH.Components.Meshing
             {
                 var capabilities = provider?.Capabilities;
                 if (capabilities == null) return;
-
-                foreach (var note in capabilities.Explain(setup.ToIntent()))
-                {
-                    AddMessage(
-                        note.Severity == CapabilitySeverity.Warning
-                            ? GH_RuntimeMessageLevel.Warning
-                            : GH_RuntimeMessageLevel.Remark,
-                        note.Message);
-                    _report.Add(note.Message);
-                }
+                ReportCapabilityNotes(capabilities.Explain(setup.ToIntent()), _report);
             }
 
             /// <summary>Cell counts read better as 2.3M than as 2,301,884 on a capsule.</summary>

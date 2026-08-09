@@ -281,15 +281,7 @@ namespace AeroGH.Components.Solver
             {
                 var capabilities = provider?.Capabilities;
                 if (capabilities == null) return;
-
-                foreach (var note in capabilities.Explain(setup.ToIntent()))
-                {
-                    AddMessage(
-                        note.Severity == CapabilitySeverity.Warning
-                            ? GH_RuntimeMessageLevel.Warning
-                            : GH_RuntimeMessageLevel.Remark,
-                        note.Message);
-                }
+                ReportCapabilityNotes(capabilities.Explain(setup.ToIntent()));
             }
 
             private static string BuildStatus(Residuals residuals)

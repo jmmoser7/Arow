@@ -37,6 +37,28 @@ namespace AeroGH.Core
         protected void AddMessage(GH_RuntimeMessageLevel level, string text)
             => Messages.Add((level, text));
 
+        /// <summary>
+        /// Surface <see cref="EngineCapabilities.Explain"/> notes without turning permanent
+        /// engine traits into a Warning balloon on every solve.
+        /// Warnings (case asked for something the engine will drop) raise a balloon.
+        /// Info notes go to the report only.
+        /// </summary>
+        protected void ReportCapabilityNotes(IEnumerable<CapabilityNote> notes, List<string> report = null)
+        {
+            if (notes == null) return;
+
+            foreach (var note in notes)
+            {
+                if (note == null || string.IsNullOrWhiteSpace(note.Message))
+                    continue;
+
+                report?.Add(note.Message);
+
+                if (note.Severity == CapabilitySeverity.Warning)
+                    AddMessage(GH_RuntimeMessageLevel.Warning, note.Message);
+            }
+        }
+
         /// <summary>Stop before any background work starts, reporting why.</summary>
         protected void Abort(GH_RuntimeMessageLevel level, string text)
         {
