@@ -13,7 +13,7 @@ namespace AeroGH.Components.Meshing
     {
         public AutoMeshComponent()
             : base("Auto Mesh", "AutoMesh",
-                   "Generate a CFD mesh from domain geometry via the selected engine.",
+                   "Generate an OpenFOAM CFD mesh from domain geometry (blockMesh + snappyHexMesh).",
                    AeroCategories.Meshing) { }
 
         protected override void RegisterAeroInputs(AeroInputs inputs)
@@ -22,41 +22,42 @@ namespace AeroGH.Components.Meshing
                             () => new Param_AeroDomain(), InputTier.Primary);
             inputs.AddGeometry("Geometry", "G", "Buildings or site geometry to mesh around.",
                                InputTier.Primary, GH_ParamAccess.list);
+
+            // Everything below is collapsible. Domain + Geometry are the only required
+            // connections; the rest tune OpenFOAM meshing when the defaults are not enough.
             inputs.AddText("Quality Preset", "Q",
                            "draft, balanced or fine. Sets both the background cell size (domain " +
                            "diagonal / 40, 80 or 120) and the surface refinement level (2, 3 or 5). " +
                            "Cost roughly triples from draft to balanced and again to fine.",
-                           InputTier.Primary, "balanced");
-
-            // Resolution and engine stay on the capsule. FluidX3D has no other accuracy
-            // dial, and a hidden Engine input is how a definition silently stays on
-            // OpenFOAM when the user thought they switched.
-            inputs.AddInteger("Cells Across Building", "N",
-                              "Cells spanning the narrowest building at the refined surface level. " +
-                              "COST 732 asks for at least 10 in the region of interest. This is the " +
-                              "accuracy dial; it overrides the preset's cell size.",
-                              InputTier.Primary);
+                           InputTier.Optional, "balanced");
             inputs.AddNumber("Target Cell Size", "S",
-                             "Background cell size in model units. Overrides both the preset and " +
-                             "Cells Across Building. Halving it multiplies the cell count by eight.",
+                             "Background cell size in model units — the main dial for overall mesh " +
+                             "density. Overrides the quality preset's cell size. Leave empty to use " +
+                             "the preset. Halving this multiplies the cell count by about eight.",
                              InputTier.Optional);
-            inputs.AddInteger("Surface Refinement", "SR",
-                              "snappyHexMesh refinement level on the buildings. Each level halves the " +
-                              "cell size there and roughly quadruples the cells on the surface. " +
-                              "Empty uses the quality preset.",
-                              InputTier.Optional);
+            inputs.AddNumber("Surface Refinement", "SR",
+                             "snappyHexMesh refinement level on building surfaces (integer levels). " +
+                             "Each level halves the cell size at the surface and roughly quadruples " +
+                             "the cells there. Typical ranges: 1–2 draft/preview, 2–3 balanced outdoor " +
+                             "studies, 3–5 fine near-façade detail. Leave empty to use the quality preset.",
+                             InputTier.Optional);
             inputs.AddInteger("Boundary Layers", "BL",
                               "Prism layers grown on walls and ground. 0 (the default) skips layer " +
                               "addition, which is the slowest and most failure-prone meshing stage. " +
                               "Wall functions need y+ in range rather than layers, so raise this only " +
                               "when surface quantities matter.",
                               InputTier.Optional, 0);
-            inputs.AddGeneric("Refinements", "R", "Local refinement regions (from Refinement Region).",
+            inputs.AddGeneric("Refinements", "R",
+                              "Optional local refinement zones from the Refinement Region component. " +
+                              "Each region is a volume (or box) where snappyHexMesh subdivides cells " +
+                              "further than the background and surface settings — use this to put " +
+                              "extra resolution in wakes, street canyons, pedestrian zones, or other " +
+                              "regions of interest without refining the whole domain. Connect one or " +
+                              "more Refinement Region outputs; the Level on each region controls how " +
+                              "many times cells inside that zone are halved.",
                               InputTier.Optional, GH_ParamAccess.list);
             inputs.AddText("Project Directory", "P", "Root folder for case directories.",
                            InputTier.Optional);
-            inputs.AddText("Engine", "E", "CFD engine name (e.g. OpenFOAM or FluidX3D).",
-                           InputTier.Primary, "OpenFOAM");
         }
 
         protected override void RegisterAeroOutputs(AeroOutputs outputs)
@@ -80,12 +81,11 @@ namespace AeroGH.Components.Meshing
             private readonly List<Rhino.Geometry.GeometryBase> _geometry = new List<Rhino.Geometry.GeometryBase>();
             private readonly List<RefinementRegion> _refinements = new List<RefinementRegion>();
             private double _cellSize;
-            private int? _cellsAcross;
             private int? _surfaceRefinement;
             private int _layers;
             private string _qualityPreset = "balanced";
             private string _projectDirectory;
-            private SolverEngine _engine = SolverEngine.OpenFoam;
+            private readonly SolverEngine _engine = SolverEngine.OpenFoam;
 
             private MeshHandle _meshHandle;
             private double _resolvedCellSize;
@@ -124,13 +124,9 @@ namespace AeroGH.Components.Meshing
                 _qualityPreset = MeshingHelpers.NormalizeQualityPreset(
                     MeshingHelpers.ReadOptionalText(comp, da, "Quality Preset", "balanced"));
 
-                var cellsAcross = 0;
-                if (comp.GetData(da, "Cells Across Building", ref cellsAcross) && cellsAcross > 0)
-                    _cellsAcross = cellsAcross;
-
-                var surfaceRefinement = -1;
+                var surfaceRefinement = -1.0;
                 if (comp.GetData(da, "Surface Refinement", ref surfaceRefinement) && surfaceRefinement >= 0)
-                    _surfaceRefinement = surfaceRefinement;
+                    _surfaceRefinement = (int)Math.Round(surfaceRefinement);
 
                 _layers = 0;
                 comp.GetData(da, "Boundary Layers", ref _layers);
@@ -140,9 +136,6 @@ namespace AeroGH.Components.Meshing
 
                 _projectDirectory = MeshingHelpers.ReadOptionalText(
                     comp, da, "Project Directory", Path.Combine(Path.GetTempPath(), "AeroGH"));
-
-                var engineText = MeshingHelpers.ReadOptionalText(comp, da, "Engine", "OpenFOAM");
-                _engine = MeshingHelpers.ParseEngine(engineText);
             }
 
             public override void DoWork(Action<double, string> report, CancellationToken token)
@@ -155,7 +148,7 @@ namespace AeroGH.Components.Meshing
                 if (provider == null || !provider.IsAvailable(out detail))
                 {
                     AddMessage(GH_RuntimeMessageLevel.Warning,
-                        $"Engine not available: {detail ?? "No provider registered for " + _engine + "."}");
+                        $"OpenFOAM is not available: {detail ?? "No OpenFOAM provider registered."}");
                     return;
                 }
 
@@ -164,7 +157,6 @@ namespace AeroGH.Components.Meshing
                     Domain = _domain,
                     BaseCellSize = _cellSize,
                     QualityPreset = _qualityPreset,
-                    CellsAcrossBuilding = _cellsAcross,
                     SurfaceRefinementLevel = _surfaceRefinement,
                     LayerCount = _layers,
                 };
@@ -183,7 +175,7 @@ namespace AeroGH.Components.Meshing
                 {
                     AddMessage(GH_RuntimeMessageLevel.Warning,
                         $"The background grid alone is {background:N0} cells before refinement. " +
-                        "Raise Target Cell Size, lower Cells Across Building, or use the draft preset.");
+                        "Raise Target Cell Size or use the draft preset.");
                 }
 
                 var setup = new CaseSetup
@@ -253,9 +245,8 @@ namespace AeroGH.Components.Meshing
             }
 
             /// <summary>
-            /// Say what the chosen engine will not do with this case before it does it.
-            /// Refinement regions that a uniform-grid engine ignores change the answer, and
-            /// finding that out from the numbers afterwards is much harder than reading it here.
+            /// Surface notes from the OpenFOAM provider (e.g. ignored advanced knobs) before
+            /// the wait starts, so capability gaps show up as remarks rather than surprising results.
             /// </summary>
             private void ReportCapabilityGaps(ISolverProvider provider, CaseSetup setup)
             {

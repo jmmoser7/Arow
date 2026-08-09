@@ -13,7 +13,7 @@ namespace AeroGH.Components.ValueLists
             : base(
                 "Engine",
                 "VL Engine",
-                "CFD engine for Solver Settings, Auto Mesh, and Install Engines.",
+                "CFD engine for Solver Settings and Install Engines.",
                 new[]
                 {
                     ("OpenFOAM", "OpenFOAM"),
