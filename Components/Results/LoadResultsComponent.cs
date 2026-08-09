@@ -20,8 +20,11 @@ namespace AeroGH.Components.Results
                             () => new Param_CaseHandle(), InputTier.Primary);
             inputs.AddText("Field", "F", "Field name (e.g. U, p, T).",
                            InputTier.Primary, "U");
-            inputs.AddNumber("Time", "T", "Time directory to read (default: latest).",
-                             InputTier.Optional);
+            inputs.AddNumber("Time", "T",
+                "Simulation time snapshot (seconds). Must match a written time folder on the case " +
+                "(the numeric names under the case directory, listed on Case.Times). " +
+                "Leave empty to read the latest available time.",
+                InputTier.Optional);
         }
 
         protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
