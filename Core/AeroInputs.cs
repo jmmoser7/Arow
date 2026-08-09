@@ -19,6 +19,12 @@ namespace AeroGH.Core
         public InputTier Tier { get; set; } = InputTier.Primary;
         public GH_ParamAccess Access { get; set; } = GH_ParamAccess.item;
 
+        /// <summary>
+        /// Previous names this input has been known by. On load, a wired parameter still
+        /// carrying a former name is renamed in place so the wire survives the rename.
+        /// </summary>
+        public string[] FormerNames { get; set; }
+
         /// <summary>Creates a freshly-configured parameter instance for this input.</summary>
         public Func<IGH_Param> Factory { get; set; }
 

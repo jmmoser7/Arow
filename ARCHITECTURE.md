@@ -85,8 +85,9 @@ and every component on the canvas are unaware of the split.
 - **`EngineCapabilities`** — the physics gaps that change an answer, not a feature list:
   `SupportsRoughnessZ0`, `SupportsWallFunctions`, `SupportsSteadyState`,
   `SupportsLocalRefinement`, `SupportsPrismLayers`, `SupportsNonAxisAlignedDomain`,
-  `RequiresCompile`, `FidelityTier`. `Explain(CaseIntent)` returns the notes that apply to
-  *this* case, which the solver components raise as warnings.
+  `RequiresCompile`, `FidelityTier`. `Explain(CaseIntent)` returns notes for *this* case:
+  Warnings for case mismatches (raised as balloons), Info for permanent engine traits
+  (report / description only — not a Warning on every solve).
 - **`RunTelemetry`** — generalizes `Residuals`: a residual series from RANS, or a
   stationarity metric from LBM. Convergence Inspector reads either through a residual-shaped
   view with a metric label.

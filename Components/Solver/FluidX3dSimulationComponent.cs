@@ -14,7 +14,9 @@ namespace AeroGH.Components.Solver
     {
         public FluidX3dSimulationComponent()
             : base("FluidX3D Simulation", "FX3D",
-                   "Voxelize, compile and run a FluidX3D lattice-Boltzmann wind simulation on the GPU.",
+                   "Voxelize, compile and run a FluidX3D lattice-Boltzmann wind simulation on the GPU. " +
+                   "Preview tier: bounce-back walls only (no wall functions or roughness) — comparative " +
+                   "flow patterns, not comfort certification.",
                    AeroCategories.Solver) { }
 
         protected override void RegisterAeroInputs(AeroInputs inputs)
@@ -23,28 +25,24 @@ namespace AeroGH.Components.Solver
                             () => new Param_AeroDomain(), InputTier.Primary);
             inputs.AddGeometry("Geometry", "G", "Buildings or site geometry to voxelize.",
                                InputTier.Primary, GH_ParamAccess.list);
-            inputs.AddParam("Boundaries", "BC",
+            inputs.AddParam("Boundary Condition", "BC",
                             "Inflow, outlet and wall conditions. FluidX3D has only no-slip bounce-back " +
-                            "walls, so roughness length and wall functions on the connected boundaries " +
+                            "walls, so roughness length and wall functions on the connected conditions " +
                             "are ignored.",
-                            () => new Param_BoundaryCondition(), InputTier.Primary, GH_ParamAccess.list);
-            inputs.AddInteger("Cells Across Building", "N",
-                              "Cells spanning the narrowest building. On a uniform lattice there is no " +
-                              "local refinement, so this sets resolution everywhere and cost scales with " +
-                              "the fourth power (three in space, one in time).",
-                              InputTier.Primary);
+                            () => new Param_BoundaryCondition(), InputTier.Primary, GH_ParamAccess.list)
+                .FormerNames = new[] { "Boundaries" };
+            inputs.AddNumber("Target Cell Size", "S",
+                             "Lattice cell size in model units. This sets resolution everywhere on the " +
+                             "uniform grid; halving it multiplies the cell count by eight.",
+                             InputTier.Primary);
             inputs.AddNumber("Physical Duration", "T",
                              "Seconds of simulated time. The steady answer is a time average over the " +
                              "window after washout, not a converged state.",
-                             InputTier.Primary, 60.0);
+                             InputTier.Optional, 60.0);
             inputs.AddNumber("Memory Budget", "GB",
                              "GPU memory ceiling in GB. The lattice is capped to fit and the component " +
                              "reports the resolution it actually got.",
-                             InputTier.Primary, 4.0);
-            inputs.AddNumber("Target Cell Size", "S",
-                             "Background cell size in model units. Overrides Cells Across Building. " +
-                             "Halving it multiplies the cell count by eight.",
-                             InputTier.Optional);
+                             InputTier.Optional, 4.0);
             inputs.AddNumber("Washout Fraction", "W",
                              "Fraction of the run discarded before averaging begins, so the initial " +
                              "transient does not pollute the mean.",
@@ -54,7 +52,8 @@ namespace AeroGH.Components.Solver
                              "go unstable; below about 0.02 the run gets needlessly long.",
                              InputTier.Optional, 0.05);
             inputs.AddInteger("GPU Device", "GPU",
-                              "OpenCL device index.",
+                              "Which OpenCL device to run on (0 = first GPU). Use Install Engines to " +
+                              "see the devices on this machine.",
                               InputTier.Optional, 0);
             inputs.AddNumber("Kinematic Viscosity", "Nu",
                              "Kinematic viscosity in m2/s. Air at 20 C is 1.5e-5.",
@@ -86,7 +85,6 @@ namespace AeroGH.Components.Solver
             private AeroDomain _domain;
             private readonly List<Rhino.Geometry.GeometryBase> _geometry = new List<Rhino.Geometry.GeometryBase>();
             private readonly List<BoundaryCondition> _boundaries = new List<BoundaryCondition>();
-            private int? _cellsAcross;
             private double _duration = 60.0;
             private double _memoryBudgetGb = 4.0;
             private double _cellSize;
@@ -110,8 +108,9 @@ namespace AeroGH.Components.Solver
 
                 var haveDomain = comp.RequireInput("Domain");
                 var haveGeometry = comp.RequireInput("Geometry");
-                var haveBoundaries = comp.RequireInput("Boundaries");
-                if (!haveDomain || !haveGeometry || !haveBoundaries)
+                var haveBoundaries = comp.RequireInput("Boundary Condition");
+                var haveCellSize = comp.RequireInput("Target Cell Size");
+                if (!haveDomain || !haveGeometry || !haveBoundaries || !haveCellSize)
                 {
                     AbortAwaitingInput();
                     return;
@@ -135,7 +134,7 @@ namespace AeroGH.Components.Solver
                 }
 
                 var bcGoos = new List<GH_BoundaryCondition>();
-                comp.GetDataList(da, "Boundaries", bcGoos);
+                comp.GetDataList(da, "Boundary Condition", bcGoos);
 
                 _boundaries.Clear();
                 foreach (var bcGoo in bcGoos)
@@ -152,14 +151,18 @@ namespace AeroGH.Components.Solver
                     return;
                 }
 
-                var cellsAcross = 0;
-                if (comp.GetData(da, "Cells Across Building", ref cellsAcross) && cellsAcross > 0)
-                    _cellsAcross = cellsAcross;
+                _cellSize = 0.0;
+                if (!comp.GetData(da, "Target Cell Size", ref _cellSize) || _cellSize <= 0.0)
+                {
+                    Abort(GH_RuntimeMessageLevel.Error,
+                          "Target Cell Size must be a positive length in model units.");
+                    return;
+                }
 
+                _duration = 60.0;
                 comp.GetData(da, "Physical Duration", ref _duration);
+                _memoryBudgetGb = 4.0;
                 comp.GetData(da, "Memory Budget", ref _memoryBudgetGb);
-
-                _cellSize = MeshingHelpers.ReadOptionalNumber(comp, da, "Target Cell Size", 0.0);
 
                 _washout = 0.5;
                 comp.GetData(da, "Washout Fraction", ref _washout);
@@ -198,7 +201,6 @@ namespace AeroGH.Components.Solver
                     Domain = _domain,
                     BaseCellSize = _cellSize,
                     QualityPreset = "balanced",
-                    CellsAcrossBuilding = _cellsAcross,
                 };
                 spec.Geometry.AddRange(_geometry);
 
@@ -272,7 +274,8 @@ namespace AeroGH.Components.Solver
                     _cellCount = _meshHandle.CellCount;
 
                     StatusMessage = Compact(_cellCount) + " cells";
-                    _status = "Result is a time average over the post-washout window, not a converged steady state.";
+                    _status = "Preview tier (bounce-back walls). Result is a time average over the " +
+                              "post-washout window, not a converged steady state.";
                     report(1.0, "Done");
                 }
                 catch (OperationCanceledException)
@@ -310,16 +313,7 @@ namespace AeroGH.Components.Solver
             {
                 var capabilities = provider?.Capabilities;
                 if (capabilities == null) return;
-
-                foreach (var note in capabilities.Explain(setup.ToIntent()))
-                {
-                    AddMessage(
-                        note.Severity == CapabilitySeverity.Warning
-                            ? GH_RuntimeMessageLevel.Warning
-                            : GH_RuntimeMessageLevel.Remark,
-                        note.Message);
-                    _report.Add(note.Message);
-                }
+                ReportCapabilityNotes(capabilities.Explain(setup.ToIntent()), _report);
             }
 
             /// <summary>Cell counts read better as 2.3M than as 2,301,884 on a capsule.</summary>

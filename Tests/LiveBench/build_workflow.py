@@ -82,7 +82,7 @@ WIRES_OPENFOAM = [
     ("WindDomainBox",  "Domain",    "OpenFoamMesh",         "Domain"),
     ("WindDomainBox",  "Domain",    "DomainInspector",      "Domain"),
     ("OpenFoamMesh",   "Mesh",      "OpenFoamSolve",        "Mesh"),
-    ("UniformInflow",  "Boundary",  "OpenFoamSolve",        "Boundaries"),
+    ("UniformInflow",  "Boundary",  "OpenFoamSolve",        "Boundary Condition"),
     ("OpenFoamSolve",  "Case",      "ProbePoints",          "Case"),
     ("OpenFoamSolve",  "Case",      "SectionPlaneField",    "Case"),
     ("OpenFoamSolve",  "Residuals", "ConvergenceInspector", "Residuals"),
@@ -92,7 +92,7 @@ WIRES_OPENFOAM = [
 WIRES_FLUIDX3D = [
     ("WindDomainBox",      "Domain",   "FluidX3dSimulation", "Domain"),
     ("WindDomainBox",      "Domain",   "DomainInspector",    "Domain"),
-    ("UniformInflow",      "Boundary", "FluidX3dSimulation", "Boundaries"),
+    ("UniformInflow",      "Boundary", "FluidX3dSimulation", "Boundary Condition"),
     ("FluidX3dSimulation", "Case",     "ProbePoints",        "Case"),
     ("FluidX3dSimulation", "Case",     "SectionPlaneField",  "Case"),
     ("SectionPlaneField",  "Values",   "ResultLegend",       "Values"),
@@ -216,8 +216,12 @@ def build():
 
     # --- the engine-specific solve ----------------------------------------
     if IS_LATTICE:
-        set_value("FluidX3dSimulation", "Cells Across Building",
-                  CFG.get("cellsAcross", 8))
+        # Target Cell Size is the resolution dial. Preserve CellsAcross in the config by
+        # translating it against the building plan dimensions when cellSize is omitted.
+        cells_across = float(CFG.get("cellsAcross", 8))
+        narrowest = min(float(BUILDING[0]), float(BUILDING[1]))
+        cell_size = float(CFG.get("cellSize", narrowest / max(cells_across, 1.0)))
+        set_value("FluidX3dSimulation", "Target Cell Size", cell_size)
         set_value("FluidX3dSimulation", "Physical Duration",
                   float(CFG.get("duration", 30.0)))
         set_value("FluidX3dSimulation", "Memory Budget",

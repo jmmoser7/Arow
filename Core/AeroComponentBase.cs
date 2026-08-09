@@ -255,6 +255,7 @@ namespace AeroGH.Core
             public string Name;
             public bool IsPrimary;
             public Func<IGH_Param> Factory;
+            public string[] FormerNames;
         }
 
         private List<SlotDef> _inputSlots;
@@ -266,7 +267,13 @@ namespace AeroGH.Core
         {
             if (side == GH_ParameterSide.Input)
                 return _inputSlots ?? (_inputSlots = Inputs.Defs
-                    .Select(d => new SlotDef { Name = d.Name, IsPrimary = d.IsPrimary, Factory = d.Factory })
+                    .Select(d => new SlotDef
+                    {
+                        Name = d.Name,
+                        IsPrimary = d.IsPrimary,
+                        Factory = d.Factory,
+                        FormerNames = d.FormerNames,
+                    })
                     .ToList());
 
             return _outputSlots ?? (_outputSlots = Outputs.Defs
@@ -631,6 +638,10 @@ namespace AeroGH.Core
         {
             var slots = Slots(side);
 
+            // Renames first: a wired param still carrying an old name becomes the new
+            // declaration in place, so the wire survives without a duplicate Primary slot.
+            MigrateFormerNames(side, slots);
+
             // Wired params are never dropped: silently cutting a user's wire is worse than
             // leaving a stale parameter on the capsule.
             foreach (var param in Live(side).ToList())
@@ -642,6 +653,42 @@ namespace AeroGH.Core
                 if (!slots[slot].IsPrimary) continue;
                 if (IsLive(Live(side), slots[slot].Name)) continue;
                 Register(side, slots[slot].Factory(), InsertionIndex(side, slot));
+            }
+        }
+
+        private void MigrateFormerNames(GH_ParameterSide side, List<SlotDef> slots)
+        {
+            var live = Live(side);
+            for (var s = 0; s < slots.Count; s++)
+            {
+                var slot = slots[s];
+                if (slot.FormerNames == null || slot.FormerNames.Length == 0) continue;
+                if (IsLive(live, slot.Name)) continue;
+
+                for (var i = 0; i < live.Count; i++)
+                {
+                    var param = live[i];
+                    var matched = false;
+                    for (var f = 0; f < slot.FormerNames.Length; f++)
+                    {
+                        if (string.Equals(param.Name, slot.FormerNames[f], StringComparison.Ordinal))
+                        {
+                            matched = true;
+                            break;
+                        }
+                    }
+
+                    if (!matched) continue;
+
+                    param.Name = slot.Name;
+                    param.NickName = side == GH_ParameterSide.Input
+                        ? Inputs.Defs[s].NickName
+                        : param.NickName;
+                    param.Description = side == GH_ParameterSide.Input
+                        ? Inputs.Defs[s].Description
+                        : param.Description;
+                    break;
+                }
             }
         }
 

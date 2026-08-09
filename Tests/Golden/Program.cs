@@ -717,9 +717,68 @@ namespace AeroGH.Tests.Golden
             Group("defines patcher", CheckDefines);
             Group("case metadata", CheckMetadata);
             Group("intent plumbing", CheckIntentPlumbing);
+            Group("capability notes", CheckCapabilityNotes);
 
             Console.WriteLine($"unit: {_pass} pass, {_fail} fail");
             return _fail == 0 ? 0 : 1;
+        }
+
+        private static bool NoteContains(IEnumerable notes, string fragment, string severity = null)
+        {
+            foreach (var note in notes)
+            {
+                var message = (string)Get(note, "Message") ?? string.Empty;
+                if (message.IndexOf(fragment, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                if (severity != null && Get(note, "Severity").ToString() != severity)
+                    continue;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool AnyWarningNote(IEnumerable notes)
+        {
+            foreach (var note in notes)
+            {
+                if (Get(note, "Severity").ToString() == "Warning")
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Permanent engine traits must not produce Warning notes on every solve. A FluidX3D
+        /// case with uniform inflow is fully representable for what that engine claims to do;
+        /// ABL roughness that it cannot impose is the kind of case mismatch that may warn.
+        /// </summary>
+        private static void CheckCapabilityNotes()
+        {
+            var caps = Construct("AeroGH.Engines.FluidX3D.FluidX3dProvider");
+            caps = Get(caps, "Capabilities");
+
+            var uniform = MakeIntent(8.0, 1.5e-5);
+            var uniformNotes = (IEnumerable)Invoke(caps, "Explain", uniform);
+
+            Ok("uniform_no_wall_function_warning",
+               !NoteContains(uniformNotes, "wall functions", "Warning"));
+            Ok("uniform_no_warning_balloons", !AnyWarningNote(uniformNotes));
+            Ok("uniform_preview_info",
+               NoteContains(uniformNotes, "preview tier", "Info"));
+
+            var abl = New("AeroGH.Core.Model.CaseIntent");
+            Set(Get(abl, "Fluid"), "KinematicViscosity", 1.5e-5);
+            AddTo(abl, "Boundaries", MakeBc("AblInflow", bc =>
+            {
+                Set(bc, "ReferenceSpeed", 8.0);
+                Set(bc, "DirectionDegrees", 0.0);
+                Set(bc, "RoughnessZ0", 0.03);
+            }));
+
+            var ablNotes = (IEnumerable)Invoke(caps, "Explain", abl);
+            Ok("abl_warns_on_roughness", NoteContains(ablNotes, "roughness", "Warning"));
+            Ok("abl_still_no_wall_function_warning",
+               !NoteContains(ablNotes, "wall functions", "Warning"));
         }
 
         private static object MakeIntent(double referenceSpeed, double viscosity)

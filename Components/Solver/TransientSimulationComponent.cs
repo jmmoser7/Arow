@@ -15,8 +15,9 @@ namespace AeroGH.Components.Solver
         {
             inputs.AddParam("Mesh", "M", "Meshed case handle.",
                             () => new Param_MeshHandle(), InputTier.Primary);
-            inputs.AddParam("Boundaries", "BC", "Boundary conditions.",
-                            () => new Param_BoundaryCondition(), InputTier.Primary, GH_ParamAccess.list);
+            inputs.AddParam("Boundary Condition", "BC", "Boundary conditions.",
+                            () => new Param_BoundaryCondition(), InputTier.Primary, GH_ParamAccess.list)
+                .FormerNames = new[] { "Boundaries" };
             inputs.AddGeneric("Time Settings", "Time", "Transient time-stepping settings.",
                               InputTier.Optional);
         }

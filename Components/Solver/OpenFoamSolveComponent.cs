@@ -20,8 +20,9 @@ namespace AeroGH.Components.Solver
         {
             inputs.AddParam("Mesh", "M", "Meshed case handle from Auto Mesh.",
                             () => new Param_MeshHandle(), InputTier.Primary);
-            inputs.AddParam("Boundaries", "BC", "Boundary conditions to apply.",
-                            () => new Param_BoundaryCondition(), InputTier.Primary, GH_ParamAccess.list);
+            inputs.AddParam("Boundary Condition", "BC", "Boundary conditions to apply.",
+                            () => new Param_BoundaryCondition(), InputTier.Primary, GH_ParamAccess.list)
+                .FormerNames = new[] { "Boundaries" };
             inputs.AddText("Turbulence", "Tu",
                            "kOmegaSST, kEpsilon, realizableKEpsilon, laminar or LES. " +
                            "realizableKEpsilon currently writes a plain kEpsilon dictionary; " +
@@ -94,7 +95,7 @@ namespace AeroGH.Components.Solver
                 var comp = (OpenFoamSolveComponent)parent;
 
                 var haveMesh = comp.RequireInput("Mesh");
-                var haveBoundaries = comp.RequireInput("Boundaries");
+                var haveBoundaries = comp.RequireInput("Boundary Condition");
                 if (!haveMesh || !haveBoundaries)
                 {
                     AbortAwaitingInput();
@@ -128,7 +129,7 @@ namespace AeroGH.Components.Solver
                 }
 
                 var bcGoos = new List<GH_BoundaryCondition>();
-                comp.GetDataList(da, "Boundaries", bcGoos);
+                comp.GetDataList(da, "Boundary Condition", bcGoos);
 
                 _boundaries.Clear();
                 foreach (var bcGoo in bcGoos)
@@ -281,15 +282,7 @@ namespace AeroGH.Components.Solver
             {
                 var capabilities = provider?.Capabilities;
                 if (capabilities == null) return;
-
-                foreach (var note in capabilities.Explain(setup.ToIntent()))
-                {
-                    AddMessage(
-                        note.Severity == CapabilitySeverity.Warning
-                            ? GH_RuntimeMessageLevel.Warning
-                            : GH_RuntimeMessageLevel.Remark,
-                        note.Message);
-                }
+                ReportCapabilityNotes(capabilities.Explain(setup.ToIntent()));
             }
 
             private static string BuildStatus(Residuals residuals)
