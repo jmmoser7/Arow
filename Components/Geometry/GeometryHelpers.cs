@@ -21,9 +21,10 @@ namespace AeroGH.Components.Geometry
         }
 
         /// <summary>
-        /// Wind frame for a domain: X along the flow, Y lateral, Z up. <paramref name="basePlane"/>
-        /// defines "up" (its normal) and the datum for the meteorological angle, so a site on a
-        /// tilted or rotated plane gets a tunnel aligned to that plane rather than to world XY.
+        /// Wind frame for a domain: X along the flow (downwind from the upstream face), Y lateral,
+        /// Z up. <paramref name="basePlane"/> defines "up" (its normal) and the datum for the
+        /// meteorological angle, so rotating that plane rotates the domain Brep, the analysis
+        /// region, and the wind vector together rather than locking wind to world XY.
         /// </summary>
         public static Plane WindFrame(Plane basePlane, double directionDegrees)
         {

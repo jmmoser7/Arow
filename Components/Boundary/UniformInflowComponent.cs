@@ -15,7 +15,11 @@ namespace AeroGH.Components.Boundary
         protected override void RegisterAeroInputs(AeroInputs inputs)
         {
             inputs.AddNumber("Speed", "U", "Inflow speed magnitude.", InputTier.Primary);
-            inputs.AddNumber("Direction", "Dir", "Meteorological wind direction in degrees.", InputTier.Optional, 0.0);
+            inputs.AddNumber("Direction", "Dir",
+                             "Meteorological wind direction in degrees (0 = from North). " +
+                             "Ignored when the wind domain carries a Base Plane frame — " +
+                             "the domain's upstream face then defines the analysis wind.",
+                             InputTier.Optional, 0.0);
         }
 
         protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)

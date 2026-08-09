@@ -293,12 +293,16 @@ namespace AeroGH.Tests.Golden
                             FrameFor(30.0),
                             new[] { new Interval(-40, 90), new Interval(-35, 35), new Interval(-1, 40) },
                             geometryBounds));
+                        // DirectionDegrees deliberately disagrees with the domain frame: the
+                        // domain's upstream face (Frame.X at 30°) must win so rotating a Base
+                        // Plane rotates the written flowDirection even when the ABL bearing
+                        // is left at its default.
                         AddTo(setup, "BoundaryConditions", MakeBc("AblInflow", bc =>
                         {
                             Set(bc, "ReferenceSpeed", 8.0);
                             Set(bc, "ReferenceHeight", 10.0);
                             Set(bc, "RoughnessZ0", 0.3);
-                            Set(bc, "DirectionDegrees", 30.0);
+                            Set(bc, "DirectionDegrees", 0.0);
                         }));
                         AddTo(setup, "BoundaryConditions", MakeBc("Ground"));
                         AddTo(setup, "BoundaryConditions", MakeBc("Wall"));
@@ -529,15 +533,26 @@ namespace AeroGH.Tests.Golden
                 if (wall == null && kind == "Wall") wall = bc;
             }
 
-            var flow = inflow != null ? LegacyFlowDirection(inflow) : new Vector3d(0, -1, 0);
-            flow.Z = 0;
+            // Mirror BoundaryResolver: a domain wind frame is authoritative for both the
+            // travel vector and the face axes. Compass bearings apply only without a frame.
+            var frameNullable = (Plane?)Get(domain, "Frame");
+            var hasFrame = frameNullable.HasValue;
+            Vector3d flow;
+            if (hasFrame)
+            {
+                flow = frameNullable.Value.XAxis;
+            }
+            else
+            {
+                flow = inflow != null ? LegacyFlowDirection(inflow) : new Vector3d(0, -1, 0);
+                flow.Z = 0;
+            }
             var length = Math.Sqrt(flow.X * flow.X + flow.Y * flow.Y + flow.Z * flow.Z);
             flow = length < 1e-12 ? new Vector3d(0, -1, 0) : flow / length;
 
-            var oriented = (bool)Get(domain, "IsOriented");
-            var frame = oriented ? (Plane)((Plane?)Get(domain, "Frame")).Value : Plane.WorldXY;
-            var axisX = oriented ? frame.XAxis : Vector3d.XAxis;
-            var axisY = oriented ? frame.YAxis : Vector3d.YAxis;
+            var frame = hasFrame ? frameNullable.Value : Plane.WorldXY;
+            var axisX = hasFrame ? frame.XAxis : Vector3d.XAxis;
+            var axisY = hasFrame ? frame.YAxis : Vector3d.YAxis;
 
             var sides = new[]
             {
@@ -909,6 +924,35 @@ namespace AeroGH.Tests.Golden
                 Ok($"oriented_{direction}_outlet", Get(layout, "OutletFace").ToString() == "XMax",
                    Get(layout, "OutletFace").ToString());
             }
+
+            // Domain frame at 90° (flow -X) must win over an ABL that still says north (0°).
+            var conflicting = MakeDomain(
+                new BoundingBox(new Point3d(-50, -50, 0), new Point3d(50, 50, 30)),
+                FrameFor(90.0),
+                new[] { new Interval(-40, 80), new Interval(-35, 35), new Interval(0, 30) },
+                BoundingBox.Unset);
+            var conflictBcs = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(T("AeroGH.Core.Model.BoundaryCondition")));
+            conflictBcs.Add(MakeBc("AblInflow", bc =>
+            {
+                Set(bc, "ReferenceSpeed", 7.0);
+                Set(bc, "DirectionDegrees", 0.0);
+            }));
+            var conflictLayout = InvokeStatic("AeroGH.Core.BoundaryResolver", "Resolve", conflicting, conflictBcs);
+            var conflictFlow = (Vector3d)Get(conflictLayout, "FlowDirection");
+            Close("domain_wins_flow_x", conflictFlow.X, -1.0, 1e-12);
+            Close("domain_wins_flow_y", conflictFlow.Y, 0.0, 1e-12);
+            Ok("domain_wins_inlet", Get(conflictLayout, "InletFace").ToString() == "XMin",
+               Get(conflictLayout, "InletFace").ToString());
+
+            // A cylindrical domain with only a Frame (no LocalExtents) still drives wind.
+            var cyl = MakeDomain(
+                new BoundingBox(new Point3d(-40, -40, 0), new Point3d(40, 40, 30)),
+                FrameFor(180.0), null, BoundingBox.Unset);
+            Ok("cyl_not_oriented_box", !(bool)Get(cyl, "IsOriented"));
+            var cylLayout = InvokeStatic("AeroGH.Core.BoundaryResolver", "Resolve", cyl, conflictBcs);
+            var cylFlow = (Vector3d)Get(cylLayout, "FlowDirection");
+            Close("cyl_frame_flow_x", cylFlow.X, 0.0, 1e-12);
+            Close("cyl_frame_flow_y", cylFlow.Y, 1.0, 1e-12);
 
             // A lateral wall nobody asked about still has to have a role, and it must be one
             // that does not inject or remove momentum.

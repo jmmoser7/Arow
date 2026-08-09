@@ -106,7 +106,11 @@ namespace AeroGH.Core
         /// </summary>
         public List<ResolvedBoundary> Regions { get; } = new List<ResolvedBoundary>();
 
-        /// <summary>Unit vector the wind travels along, flattened to horizontal.</summary>
+        /// <summary>
+        /// Unit vector the wind travels along. When the domain carries a wind frame this is
+        /// that frame's X axis (downstream from the upstream face); otherwise it is the
+        /// inflow bearing flattened to world-horizontal.
+        /// </summary>
         public Vector3d FlowDirection { get; set; }
 
         public DomainFace InletFace { get; set; }
@@ -151,15 +155,19 @@ namespace AeroGH.Core
             var ground = conditions.FirstOrDefault(b => b != null && b.Kind == BoundaryKind.Ground);
             var wall = conditions.FirstOrDefault(b => b != null && b.Kind == BoundaryKind.Wall);
 
-            var flow = inflow != null ? FlowDirection(inflow) : new Vector3d(0, -1, 0);
-            flow.Z = 0;
-            flow = GeometryMath.Normalized(flow, new Vector3d(0, -1, 0));
+            // The domain's wind frame is authoritative: air always enters at the upstream
+            // face and travels along Frame.X. An ABL/Uniform bearing only applies when the
+            // domain has no frame of its own (legacy world-axis boxes).
+            var flow = FlowDirection(inflow, domain);
 
-            // The domain box is written in the domain's own frame, so its side faces are
+            // The oriented box is written in the domain's own frame, so its side faces are
             // perpendicular to *that* frame's axes, not the world's. Reading these normals
             // off the world axes puts the inlet on a side wall of any rotated tunnel, which
             // a solver happily accepts: the fixed inflow is then tangential to its patch
             // and no air ever enters the domain.
+            //
+            // Cylindrical domains carry a Frame for the wind vector but still mesh against a
+            // world-axis background box, so face axes stay world-aligned unless IsOriented.
             var oriented = domain != null && domain.IsOriented;
             var axisX = oriented ? domain.Frame.Value.XAxis : Vector3d.XAxis;
             var axisY = oriented ? domain.Frame.Value.YAxis : Vector3d.YAxis;
@@ -266,12 +274,41 @@ namespace AeroGH.Core
 
         /// <summary>The direction the wind travels, from an explicit vector or a compass bearing.</summary>
         public static Vector3d FlowDirection(BoundaryCondition bc)
+            => FlowDirection(bc, domain: null);
+
+        /// <summary>
+        /// The direction the wind travels for a case. When <paramref name="domain"/> carries a
+        /// wind frame, that frame's X axis wins — the upstream face of the domain defines the
+        /// analysis direction, and rotating the domain rotates the wind with it. Otherwise the
+        /// inflow's explicit vector or meteorological bearing is used (flattened to world XY).
+        /// </summary>
+        public static Vector3d FlowDirection(BoundaryCondition bc, AeroDomain domain)
         {
+            if (TryDomainFlow(domain, out var domainFlow))
+                return domainFlow;
+
             if (bc == null)
                 return new Vector3d(0, -1, 0);
             if (bc.Direction.HasValue && bc.Direction.Value.Length > 1e-9)
-                return bc.Direction.Value;
-            return MeteorologicalDirectionVector(bc.DirectionDegrees);
+                return GeometryMath.Normalized(bc.Direction.Value, new Vector3d(0, -1, 0));
+
+            var fromBearing = MeteorologicalDirectionVector(bc.DirectionDegrees);
+            fromBearing.Z = 0;
+            return GeometryMath.Normalized(fromBearing, new Vector3d(0, -1, 0));
+        }
+
+        /// <summary>
+        /// True when the domain defines its own downwind vector (Frame.X). Used by engines that
+        /// need the analysis direction before a full <see cref="Resolve"/>.
+        /// </summary>
+        public static bool TryDomainFlow(AeroDomain domain, out Vector3d flow)
+        {
+            flow = default;
+            if (domain?.Frame == null)
+                return false;
+
+            flow = domain.Frame.Value.XAxis;
+            return GeometryMath.TryNormalize(ref flow);
         }
 
         /// <summary>
@@ -286,8 +323,12 @@ namespace AeroGH.Core
 
         /// <summary>The inflow velocity vector: travel direction scaled by reference speed.</summary>
         public static Vector3d InletVelocity(BoundaryCondition bc)
+            => InletVelocity(bc, domain: null);
+
+        /// <summary>The inflow velocity vector, honouring the domain wind frame when present.</summary>
+        public static Vector3d InletVelocity(BoundaryCondition bc, AeroDomain domain)
         {
-            var dir = FlowDirection(bc);
+            var dir = FlowDirection(bc, domain);
             GeometryMath.TryNormalize(ref dir);
             return dir * (bc?.ReferenceSpeed ?? 0.0);
         }

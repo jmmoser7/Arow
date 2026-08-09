@@ -48,7 +48,8 @@ namespace AeroGH.Core
             {
                 var p = baseFactory();
                 p.Name = name;
-                p.NickName = nick;
+                // See AeroInputs.DisplayNickName: Draw Full Names paints NickName.
+                p.NickName = AeroInputs.DisplayNickName(name, nick);
                 p.Description = desc;
                 p.Access = access;
                 return p;

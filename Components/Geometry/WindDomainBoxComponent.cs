@@ -33,28 +33,30 @@ namespace AeroGH.Components.Geometry
 
             inputs.AddPlane("Base Plane", "Pl",
                             "Site plane the tunnel is built on. Its normal is up; wind flows along " +
-                            "its -Y (meteorological North = +Y). Default is world XY.",
+                            "its -Y (meteorological North = +Y on the plane). Rotating this plane " +
+                            "rotates the domain Brep, the analysis region, and the wind vector — " +
+                            "air always enters at the upstream face. Default is world XY.",
                             InputTier.Optional, Plane.WorldXY);
 
             inputs.AddNumber("Upstream", "Up",
                              "Clearance from the windward face to the inlet, in model units. " +
-                             "Default 5Ã— building height when unwired.",
+                             "Default 5x building height when unwired.",
                              InputTier.Optional);
             inputs.AddNumber("Downstream", "Dn",
                              "Clearance from the leeward face to the outlet, in model units. " +
-                             "Default 15Ã— building height when unwired.",
+                             "Default 15x building height when unwired.",
                              InputTier.Optional);
             inputs.AddNumber("Left", "L",
                              "Clearance to the left-hand side wall (looking downwind), in model units. " +
-                             "Default 5Ã— building height when unwired.",
+                             "Default 5x building height when unwired.",
                              InputTier.Optional);
             inputs.AddNumber("Right", "R",
                              "Clearance to the right-hand side wall (looking downwind), in model units. " +
-                             "Default 5Ã— building height when unwired.",
+                             "Default 5x building height when unwired.",
                              InputTier.Optional);
             inputs.AddNumber("Top", "T",
                              "Clearance from the tallest roof to the domain ceiling, in model units. " +
-                             "Default 5Ã— building height when unwired.",
+                             "Default 5x building height when unwired.",
                              InputTier.Optional);
             inputs.AddNumber("Below", "Bl",
                              "Depth below ground level, in model units. Normally 0.",
@@ -98,7 +100,9 @@ namespace AeroGH.Components.Geometry
                 return;
             }
 
-            // Wind always enters at the upstream face of the domain (direction 0 on the base plane).
+            // Wind always enters at the upstream face: direction 0 on the base plane means
+            // air travels along -Y of that plane. Rotating the base plane therefore rotates
+            // the Brep, the frame-aligned analysis region, and Frame.X (the analysis wind).
             var frame = GeometryHelpers.WindFrame(basePlane, 0.0);
             var local = GeometryHelpers.BoundsInFrame(geometry, frame);
             if (!local.IsValid)
@@ -162,7 +166,7 @@ namespace AeroGH.Components.Geometry
             if (!GeometryHelpers.BoundsContain(domain.Bounds, geomBounds))
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Error, "Domain does not enclose input geometry.");
 
-            Message = $"H={buildingHeight:0.#}";
+            Message = $"H={buildingHeight:0.#} →({frame.XAxis.X:0.##},{frame.XAxis.Y:0.##},{frame.XAxis.Z:0.##})";
 
             SetData(da, "Domain", new GH_AeroDomain(domain));
             SetData(da, "Domain Brep", domainBrep);

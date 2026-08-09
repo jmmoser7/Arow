@@ -17,7 +17,11 @@ namespace AeroGH.Components.Boundary
             inputs.AddNumber("Reference Speed", "U", "Reference wind speed at reference height.", InputTier.Primary);
             inputs.AddNumber("Reference Height", "Zref", "Height of the reference speed.", InputTier.Optional, 10.0);
             inputs.AddNumber("Roughness z0", "z0", "Surface roughness length.", InputTier.Optional, 0.03);
-            inputs.AddNumber("Wind Direction", "Dir", "Meteorological wind direction in degrees.", InputTier.Optional, 0.0);
+            inputs.AddNumber("Wind Direction", "Dir",
+                             "Meteorological wind direction in degrees (0 = from North). " +
+                             "Ignored when the wind domain carries a Base Plane frame — " +
+                             "the domain's upstream face then defines the analysis wind.",
+                             InputTier.Optional, 0.0);
         }
 
         protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)

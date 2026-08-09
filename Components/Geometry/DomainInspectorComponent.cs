@@ -140,9 +140,10 @@ namespace AeroGH.Components.Geometry
 
         private static Vector3d InferFlowDirection(AeroDomain domain)
         {
-            // A domain built by the box component knows its own wind frame. Guessing from
-            // the longest brep edge is only a fallback for domains that predate the frame.
-            if (domain.IsOriented)
+            // Box and cylinder domains both store a wind frame whose X axis is downwind.
+            // Guessing from the longest brep edge is only a fallback for domains that
+            // predate the frame (IsOriented also requires LocalExtents; Frame alone is enough).
+            if (domain.Frame.HasValue)
                 return domain.Frame.Value.XAxis;
 
             if (domain.Boundary != null)
