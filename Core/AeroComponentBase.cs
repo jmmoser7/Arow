@@ -58,6 +58,11 @@ namespace AeroGH.Core
         private void OnCanvasFullNamesChanged()
         {
             ApplyCanvasDisplayNames();
+            // Full-name mode is a nickname rewrite; force the capsule to relayout so
+            // Upstream/Downstream replace Up/Dn immediately rather than on the next solve.
+            Params.OnParametersChanged();
+            if (Attributes != null)
+                Attributes.ExpireLayout();
             OnDisplayExpired(true);
         }
 
@@ -602,11 +607,14 @@ namespace AeroGH.Core
 
         public void VariableParameterMaintenance()
         {
-            foreach (var def in Inputs.Defs)
+            // Walk live params (not only IndexOf*Param by declared Name). ZUI-revealed
+            // optional inputs are the ones Draw Full Names most often leaves stuck on the
+            // short nick, and a prior full-name rewrite can leave Name/NickName swapped
+            // relative to the declaration.
+            foreach (var p in Params.Input)
             {
-                var i = Params.IndexOfInputParam(def.Name);
-                if (i < 0) continue;
-                var p = Params.Input[i];
+                var def = FindInputDef(p);
+                if (def == null) continue;
                 p.Name = def.Name;
                 p.NickName = AeroInputs.DisplayNickName(def.Name, def.NickName);
                 p.Description = def.Description;
@@ -614,17 +622,40 @@ namespace AeroGH.Core
                 p.Optional = true;
             }
 
-            foreach (var def in Outputs.Defs)
+            foreach (var p in Params.Output)
             {
-                var i = Params.IndexOfOutputParam(def.Name);
-                if (i < 0) continue;
-                var p = Params.Output[i];
+                var def = FindOutputDef(p);
+                if (def == null) continue;
                 p.Name = def.Name;
                 p.NickName = AeroInputs.DisplayNickName(def.Name, def.NickName);
                 p.Description = def.Description;
                 p.Access = def.Access;
             }
         }
+
+        private AeroInputDef FindInputDef(IGH_Param param)
+        {
+            if (param == null) return null;
+            foreach (var def in Inputs.Defs)
+                if (ParamMatches(def.Name, def.NickName, param))
+                    return def;
+            return null;
+        }
+
+        private AeroOutputDef FindOutputDef(IGH_Param param)
+        {
+            if (param == null) return null;
+            foreach (var def in Outputs.Defs)
+                if (ParamMatches(def.Name, def.NickName, param))
+                    return def;
+            return null;
+        }
+
+        private static bool ParamMatches(string name, string nick, IGH_Param param)
+            => string.Equals(name, param.Name, StringComparison.Ordinal)
+               || string.Equals(nick, param.NickName, StringComparison.Ordinal)
+               || string.Equals(name, param.NickName, StringComparison.Ordinal)
+               || string.Equals(nick, param.Name, StringComparison.Ordinal);
 
         // ---- Serialization -------------------------------------------------
 
