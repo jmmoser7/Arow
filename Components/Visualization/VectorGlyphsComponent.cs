@@ -22,7 +22,7 @@ namespace AeroGH.Components.Visualization
                             InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddLineParameter("Glyphs", "L", "Vector glyph line segments.", GH_ParamAccess.list);
             pManager.AddColourParameter("Colours", "C", "Colour per glyph by magnitude.", GH_ParamAccess.list);

@@ -20,7 +20,7 @@ namespace AeroGH.Components.Boundary
             inputs.AddText("Type", "T", "Opening type: inlet, outlet, or pressure.", InputTier.Optional, "inlet");
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddParameter(new Param_BoundaryCondition(), "Boundary", "BC", "Opening boundary condition.", GH_ParamAccess.item);
         }

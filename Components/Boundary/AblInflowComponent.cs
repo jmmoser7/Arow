@@ -20,7 +20,7 @@ namespace AeroGH.Components.Boundary
             inputs.AddNumber("Wind Direction", "Dir", "Meteorological wind direction in degrees.", InputTier.Optional, 0.0);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddParameter(new Param_BoundaryCondition(), "Boundary", "BC", "ABL inflow boundary.", GH_ParamAccess.item);
         }

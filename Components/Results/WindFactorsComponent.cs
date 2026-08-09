@@ -18,7 +18,7 @@ namespace AeroGH.Components.Results
             inputs.AddNumber("Reference Speed", "Uref", "Reference wind speed.", InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddNumberParameter("Amplification Factors", "AF", "Speed-up factors per sample.", GH_ParamAccess.list);
         }

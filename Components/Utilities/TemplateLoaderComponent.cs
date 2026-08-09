@@ -17,7 +17,7 @@ namespace AeroGH.Components.Utilities
                            InputTier.Primary, "wind");
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddTextParameter("Info", "Info", "Template description and wiring notes.",
                                       GH_ParamAccess.item);

@@ -105,7 +105,7 @@ flowchart LR
     end
 
     subgraph p6["06 Results"]
-        load["LoadResults, ProbePoints,<br/>SectionPlaneField, SurfaceField"]
+        load["CreateField, CaseInspector, ProbePoints,<br/>SectionPlaneField, SurfaceField"]
         conv["ConvergenceInspector"]
     end
 
@@ -211,7 +211,8 @@ classDiagram
 
     AeroComponentBase <|-- WindDomainBoxComponent
     AeroComponentBase <|-- AblInflowComponent
-    AeroComponentBase <|-- LoadResultsComponent
+    AeroComponentBase <|-- CreateFieldComponent
+    AeroComponentBase <|-- CaseInspectorComponent
     AeroComponentBase <|-- StreamlinesComponent
     AeroAsyncComponentBase <|-- AutoMeshComponent
     AeroAsyncComponentBase <|-- WindSimulationComponent
@@ -303,7 +304,7 @@ flowchart TB
 | Area | State |
 | --- | --- |
 | Ribbon panels | 9 |
-| Components | 44 (about 27 implemented, 17 scaffolded stubs) |
+| Components | 45 (about 28 implemented, 17 scaffolded stubs) |
 | Goo / param pairs | 9 |
 | Registered engines | 1 (OpenFOAM); OpenLB, FluidX3D, FFD are enum-only |
 | Icons | none yet (all components return `null`) |

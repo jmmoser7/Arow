@@ -18,7 +18,7 @@ namespace AeroGH.Components.Visualization
             inputs.AddInteger("Steps", "N", "Number of legend steps (velocity/pressure).", InputTier.Optional, 8);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddColourParameter("Colours", "C", "Legend swatch colours.", GH_ParamAccess.list);
             pManager.AddTextParameter("Legend Text", "T", "Legend labels per swatch.", GH_ParamAccess.list);

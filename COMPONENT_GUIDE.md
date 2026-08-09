@@ -12,9 +12,12 @@ This is the contract every component must build against. The foundation in `Core
 4. Declare inputs in `RegisterAeroInputs(AeroInputs inputs)` and tag each as
    `InputTier.Primary` (always shown) or `InputTier.Optional` (hidden behind the
    right-click "Show inputs" menu). Keep Primary inputs to the minimum (ideally 1-3).
-5. Outputs use the normal `RegisterOutputParams(GH_OutputParamManager pManager)`.
-6. Read inputs **by name** with `GetData`/`GetDataList` (indices shift when optional
-   inputs are hidden). Never use raw integer indices for inputs.
+5. Outputs: either declare collapsible outputs in `RegisterAeroOutputs(AeroOutputs outputs)`
+   with `OutputTier.Primary` / `OutputTier.Optional` (right-click "Show outputs"), or
+   keep always-visible outputs in `RegisterStandardOutputs(GH_OutputParamManager pManager)`.
+6. Read inputs **by name** with `GetData`/`GetDataList`, and write collapsible outputs
+   **by name** with `SetData`/`SetDataList` (indices shift when optional params are hidden).
+   Never use raw integer indices for collapsible params.
 7. Consume/emit only the frozen `Core.Model` types and `Goo` wrappers. Resolve engines
    through `SolverRegistry`, never by referencing a concrete provider.
 8. Wrap risky work in try/catch and report via `AeroDiagnostics.Translate(...)`. For
@@ -25,7 +28,7 @@ This is the contract every component must build against. The foundation in `Core
 ## Frozen types (in `AeroGH.Core` / `AeroGH.Core.Model`)
 - Engines/enums: `SolverEngine`, `StudyType`, `DomainKind`, `BoundaryKind`,
   `TurbulenceModel`, `ThermalBoundaryMode`, `FieldKind`, `ComfortCriterion`,
-  `InputTier`, `ConvergenceVerdict`.
+  `InputTier`, `OutputTier`, `ConvergenceVerdict`.
 - Data: `AeroDomain`, `BoundaryCondition`, `MeshSpec` + `RefinementRegion` + `MeshHandle`,
   `SolverConfig`, `RunConfig`, `CaseHandle`, `FieldResult`, `Residuals`, `AeroSettings`.
 - Abstraction: `ISolverProvider`, `CaseSetup`, `SolverCapabilities`, `IProgressSink`,
@@ -70,7 +73,7 @@ namespace AeroGH.Components.Geometry
                                InputTier.Optional, GH_ParamAccess.list);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddNumberParameter("Blockage", "B", "Frontal blockage ratio.", GH_ParamAccess.item);
             pManager.AddTextParameter("Warnings", "W", "Advisories.", GH_ParamAccess.list);
@@ -100,7 +103,7 @@ public class WindSimulationComponent : AeroAsyncComponentBase
         : base("Wind Simulation", "Wind", "Run a steady wind case.", AeroCategories.Solver) { }
 
     protected override void RegisterAeroInputs(AeroInputs inputs) { /* mesh, BCs, solver, run */ }
-    protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager p) { /* case, residuals */ }
+    protected override void RegisterStandardOutputs(GH_OutputParamManager p) { /* case, residuals */ }
     protected override AeroWorker CreateWorker() => new WindWorker();
     public override System.Guid ComponentGuid => new System.Guid(GuidRegistry.WindSimulation);
 

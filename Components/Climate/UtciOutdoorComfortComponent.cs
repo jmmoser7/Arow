@@ -19,7 +19,7 @@ namespace AeroGH.Components.Climate
                            InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddMeshParameter("UTCI Map", "Map", "Coloured UTCI mesh.", GH_ParamAccess.item);
             pManager.AddTextParameter("Ratings", "Rate", "UTCI comfort ratings.", GH_ParamAccess.list);

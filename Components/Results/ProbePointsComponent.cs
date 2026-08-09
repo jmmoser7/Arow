@@ -23,7 +23,7 @@ namespace AeroGH.Components.Results
             inputs.AddText("Field", "F", "Field name to sample.", InputTier.Optional, "U");
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddNumberParameter("Values", "V", "Scalar values or vector magnitudes.", GH_ParamAccess.list);
             pManager.AddVectorParameter("Vectors", "Vec", "Vector values (empty for scalar fields).", GH_ParamAccess.list);

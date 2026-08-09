@@ -22,7 +22,7 @@ namespace AeroGH.Components.Boundary
             inputs.AddText("Mode", "M", "Thermal mode: fixedT, heatFlux, or adiabatic.", InputTier.Optional, "fixedT");
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddParameter(new Param_BoundaryCondition(), "Boundary", "BC", "Thermal boundary condition.", GH_ParamAccess.item);
         }

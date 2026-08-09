@@ -98,6 +98,16 @@ namespace AeroGH.Core
         Optional = 1,
     }
 
+    /// <summary>
+    /// Disclosure tier for a component output. Primary outputs are always visible;
+    /// Optional outputs are hidden by default and toggled via the right-click menu.
+    /// </summary>
+    public enum OutputTier
+    {
+        Primary = 0,
+        Optional = 1,
+    }
+
     /// <summary>Overall convergence verdict produced by the convergence inspector.</summary>
     public enum ConvergenceVerdict
     {

@@ -23,7 +23,7 @@ namespace AeroGH.Components.Results
                             () => new Param_CaseHandle(), InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddNumberParameter("Residual Curves", "RC", "Per-field residual series.", GH_ParamAccess.tree);
             pManager.AddBooleanParameter("Converged", "C", "True when fully converged.", GH_ParamAccess.item);

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
+using System.IO;
 using Grasshopper.Kernel;
 using Rhino.Geometry;
 using AeroGH.Core;
@@ -56,6 +58,51 @@ namespace AeroGH.Components.Results
                 owner.GetData(da, name, ref value);
             return string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
         }
+
+        /// <summary>
+        /// Re-scan the case directory for numeric time folders and field files at the
+        /// latest time. Keeps <see cref="CaseHandle.Times"/> and
+        /// <see cref="CaseHandle.AvailableFields"/> in sync for inspectors.
+        /// </summary>
+        public static void RefreshCaseMetadata(CaseHandle handle)
+        {
+            if (handle == null) return;
+
+            handle.Times.Clear();
+            handle.AvailableFields.Clear();
+
+            if (string.IsNullOrEmpty(handle.Directory) || !Directory.Exists(handle.Directory))
+                return;
+
+            foreach (var dir in Directory.GetDirectories(handle.Directory))
+            {
+                var name = Path.GetFileName(dir);
+                if (double.TryParse(name, NumberStyles.Float, CultureInfo.InvariantCulture, out var tv))
+                    handle.Times.Add(tv);
+            }
+
+            handle.Times.Sort();
+
+            var latestDir = handle.Times.Count > 0
+                ? Path.Combine(handle.Directory, FormatTimeFolder(handle.LatestTime))
+                : Path.Combine(handle.Directory, "0");
+
+            if (!Directory.Exists(latestDir))
+                return;
+
+            foreach (var file in Directory.GetFiles(latestDir))
+            {
+                var fn = Path.GetFileName(file);
+                if (!fn.StartsWith(".", StringComparison.Ordinal)
+                    && !fn.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+                {
+                    handle.AvailableFields.Add(fn);
+                }
+            }
+        }
+
+        private static string FormatTimeFolder(double time)
+            => time.ToString("0.######", CultureInfo.InvariantCulture);
 
         public static List<double> ExtractValues(FieldResult field)
         {

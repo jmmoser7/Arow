@@ -25,7 +25,7 @@ namespace AeroGH.Components.Geometry
                              InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddParameter(new Param_AeroDomain(), "Domain", "D", "Sized cylindrical CFD domain.", GH_ParamAccess.item);
             pManager.AddBrepParameter("Domain Brep", "B", "Domain boundary as a Brep.", GH_ParamAccess.item);

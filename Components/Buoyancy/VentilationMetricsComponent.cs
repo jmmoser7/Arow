@@ -19,7 +19,7 @@ namespace AeroGH.Components.Buoyancy
                             () => new Param_BoundaryCondition(), InputTier.Primary, GH_ParamAccess.list);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddNumberParameter("ACH", "ACH", "Air changes per hour.", GH_ParamAccess.item);
             pManager.AddNumberParameter("Flow Rates", "Q", "Volumetric flow rates (m³/s).", GH_ParamAccess.list);

@@ -24,7 +24,7 @@ namespace AeroGH.Components.Climate
                               InputTier.Optional, 16);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddNumberParameter("Wind Rose Data", "Rose", "Directional wind rose data tree.",
                                         GH_ParamAccess.tree);

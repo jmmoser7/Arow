@@ -21,7 +21,7 @@ namespace AeroGH.Components.Boundary
             inputs.AddNumber("Resistance", "R", "Porous resistance coefficient.", InputTier.Optional);
         }
 
-        protected override void RegisterOutputParams(GH_Component.GH_OutputParamManager pManager)
+        protected override void RegisterStandardOutputs(GH_Component.GH_OutputParamManager pManager)
         {
             pManager.AddParameter(new Param_BoundaryCondition(), "Boundary", "BC", "Porous zone boundary.", GH_ParamAccess.item);
         }
