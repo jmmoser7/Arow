@@ -20,7 +20,7 @@ namespace AeroGH.Components.Results
             inputs.AddParam("Case", "Case", "Solved case handle.",
                             () => new Param_CaseHandle(), InputTier.Primary);
             inputs.AddPlane("Plane", "Pln", "Section plane.", InputTier.Primary);
-            inputs.AddText("Field", "F", "Field name to sample.", InputTier.Optional, "U");
+            inputs.AddText("Field Name", "FN", "Field name to sample.", InputTier.Optional, "U");
             inputs.AddInteger("Resolution", "Res", "Grid resolution per axis.", InputTier.Optional, 50);
         }
 
@@ -51,7 +51,7 @@ namespace AeroGH.Components.Results
                 GetData(da, "Resolution", ref resolution);
 
             var caseHandle = caseGoo.Value;
-            var fieldName = ResultsHelpers.ReadOptionalField(this, da, "Field", "U");
+            var fieldName = ResultsHelpers.ReadOptionalFieldName(this, da, "Field Name", "U");
 
             if (!ResultsHelpers.TryResolveProvider(caseHandle, this, out var provider))
                 return;

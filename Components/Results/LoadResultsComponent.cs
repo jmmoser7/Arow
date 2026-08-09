@@ -18,7 +18,7 @@ namespace AeroGH.Components.Results
         {
             inputs.AddParam("Case", "Case", "Solved case handle.",
                             () => new Param_CaseHandle(), InputTier.Primary);
-            inputs.AddText("Field", "F", "Field name (e.g. U, p, T).",
+            inputs.AddText("Field Name", "FN", "Field name (e.g. U, p, T).",
                            InputTier.Primary, "U");
             inputs.AddNumber("Time", "T",
                 "Simulation time snapshot (seconds). Must match a written time folder on the case " +
@@ -44,7 +44,7 @@ namespace AeroGH.Components.Results
             }
 
             var caseHandle = caseGoo.Value;
-            var fieldName = ResultsHelpers.ReadOptionalField(this, da, "Field", "U");
+            var fieldName = ResultsHelpers.ReadOptionalFieldName(this, da, "Field Name", "U");
             double? time = ResultsHelpers.ReadOptionalTime(this, da, "Time", caseHandle);
 
             if (!ResultsHelpers.TryResolveProvider(caseHandle, this, out var provider))
