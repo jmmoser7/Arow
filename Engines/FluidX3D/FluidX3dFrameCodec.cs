@@ -183,6 +183,11 @@ namespace AeroGH.Engines.FluidX3D
                 // Still being flushed; pick it up on the next poll.
                 return null;
             }
+            catch (UnauthorizedAccessException)
+            {
+                // Windows reports a delete-pending file this way rather than as an IOException.
+                return null;
+            }
             catch (InvalidDataException)
             {
                 _lastFrameId = newest.Id;
@@ -236,6 +241,7 @@ namespace AeroGH.Engines.FluidX3D
                 {
                     try { return FluidX3dFrameCodec.Read(files[i]); }
                     catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
                     catch (InvalidDataException) { }
                 }
             }

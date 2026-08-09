@@ -39,14 +39,20 @@ namespace AeroGH.Engines.FluidX3D
 
         // ---- Presets ---------------------------------------------------------
 
-        /// <summary>Cell budget per quality preset, tuned so a live preview still advances visibly.</summary>
+        /// <summary>
+        /// Cell budget per quality preset. These are smaller than FluidX3D alone could
+        /// handle because a live run pays twice for grid size: VRAM at 55 bytes a cell,
+        /// and a full velocity readback per exported frame (the engine has no partial
+        /// copy). 8M cells is roughly 440 MB resident and 96 MB a frame, which still
+        /// animates on a mid-range card.
+        /// </summary>
         private static long BudgetFor(string qualityPreset)
         {
             switch ((qualityPreset ?? "balanced").Trim().ToLowerInvariant())
             {
-                case "draft": return 4_000_000L;
-                case "fine": return 64_000_000L;
-                default: return 16_000_000L;
+                case "draft": return 2_000_000L;
+                case "fine": return 32_000_000L;
+                default: return 8_000_000L;
             }
         }
 
