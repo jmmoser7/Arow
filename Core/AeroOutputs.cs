@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Grasshopper;
 using Grasshopper.Kernel;
 using Grasshopper.Kernel.Parameters;
 
@@ -48,7 +49,8 @@ namespace AeroGH.Core
             {
                 var p = baseFactory();
                 p.Name = name;
-                p.NickName = nick;
+                // See AeroInputs.DisplayNickName: Draw Full Names paints NickName.
+                p.NickName = CentralSettings.CanvasFullNames ? name : nick;
                 p.Description = desc;
                 p.Access = access;
                 return p;

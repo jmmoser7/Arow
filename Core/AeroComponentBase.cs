@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
+using Grasshopper;
 using Grasshopper.GUI;
 using Grasshopper.GUI.Canvas;
 using Grasshopper.Kernel;
@@ -37,6 +38,35 @@ namespace AeroGH.Core
             : base(name, nickname, description, AeroCategories.Tab, subCategory)
         {
         }
+
+        public override void AddedToDocument(GH_Document document)
+        {
+            base.AddedToDocument(document);
+            // Draw Full Names only rewrites NickName; keep our declared titles in sync when
+            // the user toggles Display → Draw Full Names.
+            CentralSettings.CanvasFullNamesChanged -= OnCanvasFullNamesChanged;
+            CentralSettings.CanvasFullNamesChanged += OnCanvasFullNamesChanged;
+            ApplyCanvasDisplayNames();
+        }
+
+        public override void RemovedFromDocument(GH_Document document)
+        {
+            CentralSettings.CanvasFullNamesChanged -= OnCanvasFullNamesChanged;
+            base.RemovedFromDocument(document);
+        }
+
+        private void OnCanvasFullNamesChanged()
+        {
+            ApplyCanvasDisplayNames();
+            OnDisplayExpired(true);
+        }
+
+        /// <summary>
+        /// Push declared Name/NickName onto live params, honouring Draw Full Names. GH paints
+        /// the nickname on the capsule, so in full-name mode the nickname must be the full title
+        /// (Upstream, not Up).
+        /// </summary>
+        private void ApplyCanvasDisplayNames() => VariableParameterMaintenance();
 
         /// <summary>Cached declared inputs (built once).</summary>
         protected AeroInputs Inputs
@@ -578,7 +608,7 @@ namespace AeroGH.Core
                 if (i < 0) continue;
                 var p = Params.Input[i];
                 p.Name = def.Name;
-                p.NickName = def.NickName;
+                p.NickName = AeroInputs.DisplayNickName(def.Name, def.NickName);
                 p.Description = def.Description;
                 p.Access = def.Access;
                 p.Optional = true;
@@ -590,7 +620,7 @@ namespace AeroGH.Core
                 if (i < 0) continue;
                 var p = Params.Output[i];
                 p.Name = def.Name;
-                p.NickName = def.NickName;
+                p.NickName = AeroInputs.DisplayNickName(def.Name, def.NickName);
                 p.Description = def.Description;
                 p.Access = def.Access;
             }

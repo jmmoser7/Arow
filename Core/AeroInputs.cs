@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using Grasshopper;
 using Grasshopper.Kernel;
 using Grasshopper.Kernel.Parameters;
 using Rhino.Geometry;
@@ -50,7 +51,9 @@ namespace AeroGH.Core
             {
                 var p = baseFactory();
                 p.Name = name;
-                p.NickName = nick;
+                // Grasshopper's "Draw Full Names" displays NickName, not Name. When that
+                // mode is on, the nickname must carry the full title or Upstream stays "Up".
+                p.NickName = DisplayNickName(name, nick);
                 p.Description = desc;
                 p.Access = access;
                 // Every input is Optional to Grasshopper so that an unwired component stays
@@ -155,5 +158,13 @@ namespace AeroGH.Core
         public AeroInputDef AddParam(string name, string nick, string desc, Func<IGH_Param> factory,
             InputTier tier = InputTier.Primary, GH_ParamAccess access = GH_ParamAccess.item)
             => Add(name, nick, desc, tier, access, factory);
+
+        /// <summary>
+        /// Canvas label for a parameter. Draw Full Names is implemented by showing
+        /// <see cref="IGH_Param.NickName"/>, so the nickname has to become the full name
+        /// while that mode is active.
+        /// </summary>
+        internal static string DisplayNickName(string name, string nick)
+            => CentralSettings.CanvasFullNames ? name : nick;
     }
 }
