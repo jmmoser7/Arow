@@ -74,7 +74,7 @@ namespace AeroGH.Components.Visualization
 
             Parallel.For(0, seeds.Count, (i, state) =>
             {
-                if (GH_Document.IsEscapeKeyDown)
+                if (GH_Document.IsEscapeKeyDown())
                 {
                     cancelled = true;
                     state.Stop();
